@@ -1,79 +1,86 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+
+import '../../models/category.dart';
 import '../../models/product.dart';
+import '../../services/category_service.dart';
+import '../../services/product_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
 import '../../widgets/app_text_field.dart';
 
-// ─── Dummy categories ─────────────────────────────────────────────────────────
-const _kCategories = [
-  (id: 'c1', name: 'Makanan'),
-  (id: 'c2', name: 'Minuman'),
-  (id: 'c3', name: 'Camilan'),
-];
-
-// ─── Screen ───────────────────────────────────────────────────────────────────
-
 class ProductFormScreen extends StatefulWidget {
+  /// Pass product untuk mode edit, null untuk tambah baru.
   final Product? product;
-  final void Function(Product) onSave;
-  final void Function(String id)? onDelete;
+  final void Function(Product)? onSaved;
+  final void Function(String id)? onDeleted;
 
-  const ProductFormScreen({
-    super.key,
-    this.product,
-    required this.onSave,
-    this.onDelete,
-  });
+  const ProductFormScreen({super.key, this.product, this.onSaved, this.onDeleted});
 
   @override
   State<ProductFormScreen> createState() => _ProductFormScreenState();
 }
 
 class _ProductFormScreenState extends State<ProductFormScreen> {
+  // ── Controllers ───────────────────────────────────────────────────────────
   final _nameCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _priceCtrl = TextEditingController();
   final _costPriceCtrl = TextEditingController();
 
   String? _imagePath;
+  Uint8List? _imageBytes;
+  String? _imageExt;
   String? _categoryId;
   List<VariantGroup> _variantGroups = [];
   List<AddOn> _addOns = [];
 
+  // ── State ─────────────────────────────────────────────────────────────────
+  List<Category> _categories = [];
+  bool _loadingCategories = true;
+  bool _saving = false;
+
   bool get _isEdit => widget.product != null;
+  String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+  // ── Init ──────────────────────────────────────────────────────────────────
 
   @override
   void initState() {
     super.initState();
+    _loadCategories();
     final p = widget.product;
     if (p != null) {
       _nameCtrl.text = p.name;
       _descCtrl.text = p.description;
       _priceCtrl.text = p.price.toStringAsFixed(0);
-      _costPriceCtrl.text =
-          p.costPrice > 0 ? p.costPrice.toStringAsFixed(0) : '';
+      _costPriceCtrl.text = p.costPrice > 0 ? p.costPrice.toStringAsFixed(0) : '';
       _imagePath = p.imageUrl;
       _categoryId = p.categoryId;
       _variantGroups = p.variantGroups
-          .map((g) => VariantGroup(
-                id: g.id,
-                name: g.name,
-                required: g.required,
-                options: g.options
-                    .map((o) => VariantOption(
-                          id: o.id,
-                          name: o.name,
-                          extraPrice: o.extraPrice,
-                          extraCost: o.extraCost,
-                        ))
-                    .toList(),
-              ))
+          .map(
+            (g) => VariantGroup(
+              id: g.id,
+              name: g.name,
+              required: g.required,
+              options: g.options
+                  .map(
+                    (o) => VariantOption(
+                      id: o.id,
+                      name: o.name,
+                      extraPrice: o.extraPrice,
+                      extraCost: o.extraCost,
+                    ),
+                  )
+                  .toList(),
+            ),
+          )
           .toList();
       _addOns = p.addOns
-          .map((a) => AddOn(
-              id: a.id, name: a.name, price: a.price, costPrice: a.costPrice))
+          .map((a) => AddOn(id: a.id, name: a.name, price: a.price, costPrice: a.costPrice))
           .toList();
     }
   }
@@ -87,28 +94,93 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     super.dispose();
   }
 
-  // ── Helpers ───────────────────────────────────────────────────────────────
+  // ── Load categories ───────────────────────────────────────────────────────
 
-  String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+  Future<void> _loadCategories() async {
+    try {
+      final data = await CategoryService.fetchAll();
+      if (mounted) setState(() => _categories = data);
+    } catch (_) {
+      // Gagal load — chip tidak muncul, tidak masalah
+    } finally {
+      if (mounted) setState(() => _loadingCategories = false);
+    }
+  }
+
+  // ── Pick image ────────────────────────────────────────────────────────────
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final file = await picker.pickImage(
+    final file = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       maxWidth: 1080,
       maxHeight: 1080,
       imageQuality: 85,
     );
-    if (file != null) {
-      setState(() => _imagePath = file.path);
-    }
+    if (file == null || !mounted) return;
+    final bytes = await file.readAsBytes();
+    final ext = file.path.split('.').last.toLowerCase();
+    setState(() {
+      _imageBytes = bytes;
+      _imageExt = ext == 'png' ? 'png' : 'jpg';
+      _imagePath = file.path; // lokal, hanya untuk preview
+    });
   }
 
-  void _save() {
+  // ── Bottom sheets ─────────────────────────────────────────────────────────
+
+  Future<T?> _showSheet<T>(Widget child) {
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.background,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => child,
+    );
+  }
+
+  Future<void> _openVariantSheet({int? index}) async {
+    final result = await _showSheet<VariantGroup>(
+      _VariantSheet(
+        initial: index == null ? null : _variantGroups[index],
+        onDelete: index == null ? null : () => setState(() => _variantGroups.removeAt(index)),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (index == null) {
+        _variantGroups.add(result);
+      } else {
+        _variantGroups[index] = result;
+      }
+    });
+  }
+
+  Future<void> _openAddOnSheet({int? index}) async {
+    final result = await _showSheet<AddOn>(
+      _AddOnSheet(
+        initial: index == null ? null : _addOns[index],
+        onDelete: index == null ? null : () => setState(() => _addOns.removeAt(index)),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (index == null) {
+        _addOns.add(result);
+      } else {
+        _addOns[index] = result;
+      }
+    });
+  }
+
+  // ── Save ──────────────────────────────────────────────────────────────────
+
+  Future<void> _save() async {
     final name = _nameCtrl.text.trim();
     final desc = _descCtrl.text.trim();
-    final price =
-        double.tryParse(_priceCtrl.text.replaceAll('.', '').trim()) ?? 0;
+    final price = double.tryParse(_priceCtrl.text.replaceAll('.', '').trim()) ?? 0;
 
     if (name.isEmpty || desc.isEmpty || price <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -120,52 +192,111 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       return;
     }
 
-    widget.onSave(Product(
-      id: widget.product?.id ?? _newId(),
-      name: name,
-      description: desc,
-      price: price,
-      costPrice: double.tryParse(
-              _costPriceCtrl.text.replaceAll('.', '').trim()) ??
-          0,
-      imageUrl: _imagePath,
-      categoryId: _categoryId,
-      variantGroups: _variantGroups,
-      addOns: _addOns,
-      emoji: widget.product?.emoji,
-    ));
-    Navigator.pop(context);
+    setState(() => _saving = true);
+
+    try {
+      // 1. Build product object
+      final product = Product(
+        id: widget.product?.id ?? _newId(),
+        name: name,
+        description: desc,
+        price: price,
+        costPrice: double.tryParse(_costPriceCtrl.text.replaceAll('.', '').trim()) ?? 0,
+        imageUrl: _imagePath,
+        categoryId: _categoryId,
+        variantGroups: _variantGroups,
+        addOns: _addOns,
+      );
+
+      // 2. Save to Supabase
+      Product saved;
+      if (_isEdit) {
+        saved = await ProductService.update(product);
+      } else {
+        saved = await ProductService.create(product);
+      }
+
+      // 3. Upload image jika ada yang baru dipilih
+      if (_imageBytes != null && _imageExt != null) {
+        final imageUrl = await ProductService.uploadImage(_imageBytes!, saved.id, _imageExt!);
+        // Update image_url setelah upload
+        saved = await ProductService.update(
+          Product(
+            id: saved.id,
+            name: saved.name,
+            description: saved.description,
+            price: saved.price,
+            costPrice: saved.costPrice,
+            imageUrl: imageUrl,
+            categoryId: saved.categoryId,
+            variantGroups: saved.variantGroups,
+            addOns: saved.addOns,
+          ),
+        );
+      }
+
+      if (!mounted) return;
+      widget.onSaved?.call(saved);
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal menyimpan: ${e.toString()}'),
+          backgroundColor: const Color(0xFFB91C1C),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
+
+  // ── Delete ────────────────────────────────────────────────────────────────
 
   void _confirmDelete() {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         backgroundColor: AppColors.card,
-        title: const Text('Hapus Produk',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        title: const Text(
+          'Hapus Produk',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
         content: Text(
           'Yakin ingin menghapus "${_nameCtrl.text.trim()}"?',
           style: const TextStyle(fontSize: 14, color: AppColors.subtle),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Batal',
-                style: TextStyle(color: AppColors.subtle)),
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Batal', style: TextStyle(color: AppColors.subtle)),
           ),
           TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              widget.onDelete?.call(widget.product!.id);
-              Navigator.pop(context);
+            onPressed: () async {
+              Navigator.pop(dialogCtx);
+              try {
+                await ProductService.softDelete(widget.product!.id);
+                if (!mounted) return;
+                widget.onDeleted?.call(widget.product!.id);
+                Navigator.pop(context);
+              } catch (_) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Gagal menghapus produk'),
+                      backgroundColor: Color(0xFFB91C1C),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              }
             },
-            child: const Text('Hapus',
-                style: TextStyle(
-                    color: Color(0xFFB91C1C),
-                    fontWeight: FontWeight.w600)),
+            child: const Text(
+              'Hapus',
+              style: TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       ),
@@ -184,14 +315,16 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
         surfaceTintColor: Colors.transparent,
         leading: IconButton(
           onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.arrow_back_ios_new_rounded,
-              color: AppColors.primary, size: 20),
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: AppColors.primary, size: 20),
         ),
-        title: Text(_isEdit ? 'Edit Produk' : 'Tambah Produk',
-            style: const TextStyle(
-                color: AppColors.primary,
-                fontSize: 17,
-                fontWeight: FontWeight.w600)),
+        title: Text(
+          _isEdit ? 'Edit Produk' : 'Tambah Produk',
+          style: const TextStyle(
+            color: AppColors.primary,
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         centerTitle: true,
       ),
       body: Column(
@@ -201,18 +334,15 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // ── Image – card dengan padding ────────────────────
-                  _ImageArea(
-                    imagePath: _imagePath,
-                    onTap: _pickImage,
-                  ),
+                  // ── Image ────────────────────────────────────────
+                  _ImageArea(imagePath: _imagePath, imageBytes: _imageBytes, onTap: _pickImage),
 
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // ── Informasi Produk ───────────────────────
+                        // ── Informasi Produk ─────────────────────
                         _sectionLabel('Informasi Produk'),
                         const SizedBox(height: 12),
                         AppTextField(
@@ -231,80 +361,102 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                         ),
                         const SizedBox(height: 12),
                         AppTextField(
-                          label: 'Harga',
+                          label: 'Harga Jual',
                           hint: '0',
                           controller: _priceCtrl,
                           prefixText: 'Rp ',
                           keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly
-                          ],
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          textInputAction: TextInputAction.next,
+                        ),
+                        const SizedBox(height: 12),
+                        AppTextField(
+                          label: 'Harga Modal (HPP)',
+                          hint: '0',
+                          controller: _costPriceCtrl,
+                          prefixText: 'Rp ',
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                           textInputAction: TextInputAction.done,
                         ),
 
                         const SizedBox(height: 28),
 
-                        // ── Kategori ───────────────────────────────
+                        // ── Kategori ─────────────────────────────
                         _sectionLabel('Kategori'),
                         const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: _kCategories.map((c) {
-                            final active = _categoryId == c.id;
-                            return _Chip(
-                              label: c.name,
-                              selected: active,
-                              onTap: () => setState(() =>
-                                  _categoryId = active ? null : c.id),
-                            );
-                          }).toList(),
-                        ),
+                        if (_loadingCategories)
+                          const SizedBox(
+                            height: 36,
+                            child: Center(
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            ),
+                          )
+                        else if (_categories.isEmpty)
+                          const Text(
+                            'Belum ada kategori',
+                            style: TextStyle(fontSize: 13, color: AppColors.subtle),
+                          )
+                        else
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: _categories.map((c) {
+                              final active = _categoryId == c.id;
+                              return _Chip(
+                                label: c.name,
+                                selected: active,
+                                onTap: () => setState(() => _categoryId = active ? null : c.id),
+                              );
+                            }).toList(),
+                          ),
 
                         const SizedBox(height: 28),
 
-                        // ── Varian ─────────────────────────────────
-                        _sectionHeader('Varian',
-                            onAdd: () => setState(() =>
-                                _variantGroups.add(VariantGroup(
-                                  id: _newId(),
-                                  name: '',
-                                  options: [],
-                                )))),
+                        // ── Varian ───────────────────────────────
+                        _sectionHeader('Varian', onAdd: () => _openVariantSheet()),
                         const SizedBox(height: 12),
                         if (_variantGroups.isEmpty)
-                          _EmptyHint('Belum ada varian')
+                          const _EmptyHint('Belum ada varian')
                         else
-                          ..._variantGroups.asMap().entries.map((e) =>
-                              _VariantGroupSection(
-                                group: e.value,
-                                onRemoveGroup: () => setState(
-                                    () => _variantGroups.removeAt(e.key)),
-                                onAddOption: () => setState(() =>
-                                    e.value.options.add(VariantOption(
-                                        id: _newId(), name: ''))),
-                                onRemoveOption: (i) => setState(
-                                    () => e.value.options.removeAt(i)),
-                                onChanged: () => setState(() {}),
-                              )),
+                          ..._variantGroups.asMap().entries.map(
+                            (e) => _SummaryTile(
+                              key: ValueKey(e.value.id),
+                              title: e.value.name,
+                              badge: e.value.required ? 'Wajib' : null,
+                              subtitle: e.value.options
+                                  .map(
+                                    (o) => o.extraPrice > 0
+                                        ? '${o.name} (+Rp ${_rp(o.extraPrice)})'
+                                        : o.name,
+                                  )
+                                  .join(', '),
+                              onTap: () => _openVariantSheet(index: e.key),
+                            ),
+                          ),
 
                         const SizedBox(height: 28),
 
-                        // ── Add-on ─────────────────────────────────
-                        _sectionHeader('Add-on',
-                            onAdd: () => setState(() => _addOns.add(
-                                AddOn(id: _newId(), name: '', price: 0)))),
+                        // ── Add-on ───────────────────────────────
+                        _sectionHeader('Add-on', onAdd: () => _openAddOnSheet()),
                         const SizedBox(height: 12),
                         if (_addOns.isEmpty)
-                          _EmptyHint('Belum ada add-on')
+                          const _EmptyHint('Belum ada add-on')
                         else
-                          ..._addOns.asMap().entries.map((e) =>
-                              _AddOnRow(
-                                addOn: e.value,
-                                onRemove: () => setState(
-                                    () => _addOns.removeAt(e.key)),
-                                onChanged: () => setState(() {}),
-                              )),
+                          ..._addOns.asMap().entries.map(
+                            (e) => _SummaryTile(
+                              key: ValueKey(e.value.id),
+                              title: e.value.name,
+                              subtitle:
+                                  'Jual Rp ${_rp(e.value.price)}'
+                                  '${e.value.costPrice > 0 ? '  •  Modal Rp ${_rp(e.value.costPrice)}' : ''}',
+                              onTap: () => _openAddOnSheet(index: e.key),
+                            ),
+                          ),
 
                         const SizedBox(height: 32),
                       ],
@@ -315,7 +467,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
             ),
           ),
 
-          // ── Bottom buttons ─────────────────────────────────────────
+          // ── Bottom buttons ─────────────────────────────────────
           Container(
             color: AppColors.background,
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
@@ -323,7 +475,8 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
               children: [
                 AppButton(
                   label: _isEdit ? 'Simpan Perubahan' : 'Tambah Produk',
-                  onPressed: _save,
+                  isLoading: _saving,
+                  onPressed: _saving ? null : _save,
                 ),
                 if (_isEdit) ...[
                   const SizedBox(height: 10),
@@ -331,7 +484,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                     label: 'Hapus Produk',
                     prefixIcon: Icons.delete_outline_rounded,
                     variant: AppButtonVariant.danger,
-                    onPressed: _confirmDelete,
+                    onPressed: _saving ? null : _confirmDelete,
                   ),
                 ],
               ],
@@ -342,44 +495,60 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     );
   }
 
-  // ── Layout helpers ────────────────────────────────────────────────────────
-
-  Widget _sectionLabel(String text) => Text(text,
-      style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-          color: AppColors.primary));
+  Widget _sectionLabel(String text) => Text(
+    text,
+    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.primary),
+  );
 
   Widget _sectionHeader(String text, {required VoidCallback onAdd}) => Row(
-        children: [
-          Expanded(
-            child: Text(text,
-                style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary)),
+    children: [
+      Expanded(
+        child: Text(
+          text,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: AppColors.primary,
           ),
-          AppIconButton(
-            icon: Icons.add,
-            variant: AppButtonVariant.outline,
-            size: AppButtonSize.xs,
-            onPressed: onAdd,
-          ),
-        ],
-      );
+        ),
+      ),
+      AppIconButton(
+        icon: Icons.add,
+        variant: AppButtonVariant.outline,
+        size: AppButtonSize.xs,
+        onPressed: onAdd,
+      ),
+    ],
+  );
 }
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/// 15000 -> "15.000"
+String _rp(double v) {
+  final s = v.toStringAsFixed(0);
+  final buf = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) buf.write('.');
+    buf.write(s[i]);
+  }
+  return buf.toString();
+}
+
+double _parseNum(String s) => double.tryParse(s.replaceAll('.', '').trim()) ?? 0;
 
 // ─── Image Area ───────────────────────────────────────────────────────────────
 
 class _ImageArea extends StatelessWidget {
   final String? imagePath;
+  final Uint8List? imageBytes;
   final VoidCallback onTap;
 
-  const _ImageArea({this.imagePath, required this.onTap});
+  const _ImageArea({this.imagePath, this.imageBytes, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final hasImage = imagePath != null && imagePath!.isNotEmpty;
+    final hasImage = imageBytes != null || (imagePath != null && imagePath!.isNotEmpty);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
@@ -401,20 +570,21 @@ class _ImageArea extends StatelessWidget {
   }
 
   Widget _loadedImage() {
-    // Local file path from image_picker
+    Widget img;
+    if (imageBytes != null) {
+      img = Image.memory(imageBytes!, fit: BoxFit.cover, width: double.infinity);
+    } else {
+      img = Image.network(
+        imagePath!,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        errorBuilder: (_, __, ___) => _placeholder(),
+      );
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
-        Image.asset(
-          imagePath!,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => Image.network(
-            imagePath!,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _placeholder(),
-          ),
-        ),
-        // Tap-to-change overlay
+        img,
         Positioned(
           right: 10,
           bottom: 10,
@@ -429,11 +599,10 @@ class _ImageArea extends StatelessWidget {
               children: [
                 Icon(Icons.edit_outlined, color: Colors.white, size: 14),
                 SizedBox(width: 4),
-                Text('Ganti',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600)),
+                Text(
+                  'Ganti',
+                  style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
               ],
             ),
           ),
@@ -453,18 +622,15 @@ class _ImageArea extends StatelessWidget {
             color: AppColors.background,
             borderRadius: BorderRadius.circular(12),
           ),
-          child: const Icon(Icons.add_photo_alternate_outlined,
-              color: AppColors.subtle, size: 24),
+          child: const Icon(Icons.add_photo_alternate_outlined, color: AppColors.subtle, size: 24),
         ),
         const SizedBox(height: 10),
-        const Text('Tambah Foto Produk',
-            style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: AppColors.subtle)),
+        const Text(
+          'Tambah Foto Produk',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.subtle),
+        ),
         const SizedBox(height: 4),
-        const Text('Pilih dari galeri',
-            style: TextStyle(fontSize: 12, color: AppColors.border)),
+        const Text('Pilih dari galeri', style: TextStyle(fontSize: 12, color: AppColors.border)),
       ],
     );
   }
@@ -476,8 +642,7 @@ class _Chip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  const _Chip(
-      {required this.label, required this.selected, required this.onTap});
+  const _Chip({required this.label, required this.selected, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -485,226 +650,180 @@ class _Chip extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        padding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(
           color: selected ? AppColors.primary : AppColors.card,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-              color: selected ? AppColors.primary : AppColors.border),
+          border: Border.all(color: selected ? AppColors.primary : AppColors.border),
         ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 14,
-                fontWeight:
-                    selected ? FontWeight.w600 : FontWeight.w400,
-                color:
-                    selected ? Colors.white : AppColors.onBackground)),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            color: selected ? Colors.white : AppColors.onBackground,
+          ),
+        ),
       ),
     );
   }
 }
 
-// ─── Empty hint ───────────────────────────────────────────────────────────────
-
 class _EmptyHint extends StatelessWidget {
   final String text;
   const _EmptyHint(this.text);
-
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(text,
-            style: const TextStyle(
-                fontSize: 13, color: AppColors.border)),
-      );
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(text, style: const TextStyle(fontSize: 13, color: AppColors.border)),
+  );
 }
 
-// ─── Variant Group Section ────────────────────────────────────────────────────
+// ─── Summary Tile (varian & add-on di form utama) ─────────────────────────────
 
-class _VariantGroupSection extends StatelessWidget {
-  final VariantGroup group;
-  final VoidCallback onRemoveGroup;
-  final VoidCallback onAddOption;
-  final void Function(int) onRemoveOption;
-  final VoidCallback onChanged;
+class _SummaryTile extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final String? badge;
+  final VoidCallback onTap;
 
-  const _VariantGroupSection({
-    required this.group,
-    required this.onRemoveGroup,
-    required this.onAddOption,
-    required this.onRemoveOption,
-    required this.onChanged,
+  const _SummaryTile({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.badge,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header: nama varian + wajib chip + hapus
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: AppTextField(
-                  label: 'Nama Varian',
-                  hint: 'cth. Ukuran, Level Pedas',
-                  controller:
-                      TextEditingController(text: group.name)
-                        ..selection = TextSelection.fromPosition(
-                            TextPosition(offset: group.name.length)),
-                  size: AppTextFieldSize.sm,
-                  onChanged: (v) {
-                    group.name = v;
-                    onChanged();
-                  },
-                ),
-              ),
-              const SizedBox(width: 10),
-              Column(
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const SizedBox(height: 18), // align with field
-                  GestureDetector(
-                    onTap: () {
-                      group.required = !group.required;
-                      onChanged();
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: group.required
-                            ? AppColors.primary
-                            : AppColors.background,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                            color: group.required
-                                ? AppColors.primary
-                                : AppColors.border),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                          ),
+                        ),
                       ),
-                      child: Text('Wajib',
-                          style: TextStyle(
-                              fontSize: 12,
+                      if (badge != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            badge!,
+                            style: const TextStyle(
+                              fontSize: 10,
                               fontWeight: FontWeight.w600,
-                              color: group.required
-                                  ? Colors.white
-                                  : AppColors.subtle)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 6),
-              Column(
-                children: [
-                  const SizedBox(height: 18),
-                  AppIconButton(
-                    icon: Icons.close,
-                    variant: AppButtonVariant.ghost,
-                    size: AppButtonSize.xs,
-                    onPressed: onRemoveGroup,
-                  ),
-                ],
-              ),
-            ],
-          ),
-
-          if (group.options.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            const Divider(height: 1),
-            const SizedBox(height: 10),
-          ],
-
-          // Options
-          ...group.options.asMap().entries.map((e) {
-            final opt = e.value;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: AppTextField(
-                      label: 'Pilihan ${e.key + 1}',
-                      hint: 'cth. Medium',
-                      controller:
-                          TextEditingController(text: opt.name)
-                            ..selection =
-                                TextSelection.fromPosition(TextPosition(
-                                    offset: opt.name.length)),
-                      size: AppTextFieldSize.sm,
-                      onChanged: (v) {
-                        opt.name = v;
-                        onChanged();
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 4,
-                    child: AppTextField(
-                      label: 'Harga Tambah',
-                      hint: '0',
-                      prefixText: '+Rp ',
-                      controller: TextEditingController(
-                          text: opt.extraPrice > 0
-                              ? opt.extraPrice.toStringAsFixed(0)
-                              : '')
-                        ..selection = TextSelection.fromPosition(
-                            TextPosition(
-                                offset: (opt.extraPrice > 0
-                                        ? opt.extraPrice.toStringAsFixed(0)
-                                        : '')
-                                    .length)),
-                      size: AppTextFieldSize.sm,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
                       ],
-                      onChanged: (v) {
-                        opt.extraPrice = double.tryParse(v) ?? 0;
-                        onChanged();
-                      },
-                    ),
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: AppIconButton(
-                      icon: Icons.close,
-                      variant: AppButtonVariant.ghost,
-                      size: AppButtonSize.xs,
-                      onPressed: () => onRemoveOption(e.key),
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: AppColors.subtle),
                     ),
-                  ),
+                  ],
                 ],
               ),
-            );
-          }),
+            ),
+            const SizedBox(width: 8),
+            const Icon(Icons.chevron_right_rounded, color: AppColors.subtle, size: 20),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
-          // Add option
-          const SizedBox(height: 4),
-          GestureDetector(
-            onTap: onAddOption,
+// ─── Sheet scaffold (dipakai bareng oleh sheet varian & add-on) ───────────────
+
+class _SheetFrame extends StatelessWidget {
+  final String title;
+  final Widget body;
+  final Widget footer;
+
+  const _SheetFrame({required this.title, required this.body, required this.footer});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: AppColors.border,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
             child: Row(
-              children: const [
-                Icon(Icons.add_rounded, size: 16, color: AppColors.subtle),
-                SizedBox(width: 6),
-                Text('Tambah pilihan',
-                    style: TextStyle(
-                        fontSize: 13, color: AppColors.subtle)),
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded, color: AppColors.subtle),
+                ),
               ],
             ),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+              child: body,
+            ),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(padding: const EdgeInsets.fromLTRB(20, 4, 20, 16), child: footer),
           ),
         ],
       ),
@@ -712,76 +831,366 @@ class _VariantGroupSection extends StatelessWidget {
   }
 }
 
-// ─── Add-on Row ───────────────────────────────────────────────────────────────
+class _ErrorText extends StatelessWidget {
+  final String? text;
+  const _ErrorText(this.text);
+  @override
+  Widget build(BuildContext context) {
+    if (text == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(text!, style: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C))),
+    );
+  }
+}
 
-class _AddOnRow extends StatelessWidget {
-  final AddOn addOn;
-  final VoidCallback onRemove;
-  final VoidCallback onChanged;
+// ─── Variant Sheet ────────────────────────────────────────────────────────────
 
-  const _AddOnRow(
-      {required this.addOn,
-      required this.onRemove,
-      required this.onChanged});
+class _OptionDraft {
+  final String? id;
+  final TextEditingController name;
+  final TextEditingController extraPrice;
+  final TextEditingController extraCost;
+
+  _OptionDraft({this.id, String name = '', double price = 0, double cost = 0})
+    : name = TextEditingController(text: name),
+      extraPrice = TextEditingController(text: price > 0 ? price.toStringAsFixed(0) : ''),
+      extraCost = TextEditingController(text: cost > 0 ? cost.toStringAsFixed(0) : '');
+
+  void dispose() {
+    name.dispose();
+    extraPrice.dispose();
+    extraCost.dispose();
+  }
+}
+
+class _VariantSheet extends StatefulWidget {
+  final VariantGroup? initial;
+  final VoidCallback? onDelete;
+
+  const _VariantSheet({this.initial, this.onDelete});
+
+  @override
+  State<_VariantSheet> createState() => _VariantSheetState();
+}
+
+class _VariantSheetState extends State<_VariantSheet> {
+  final _nameCtrl = TextEditingController();
+  final List<_OptionDraft> _options = [];
+  bool _required = false;
+  String? _error;
+
+  bool get _isEdit => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final g = widget.initial;
+    if (g != null) {
+      _nameCtrl.text = g.name;
+      _required = g.required;
+      for (final o in g.options) {
+        _options.add(_OptionDraft(id: o.id, name: o.name, price: o.extraPrice, cost: o.extraCost));
+      }
+    }
+    if (_options.isEmpty) _options.add(_OptionDraft());
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    for (final o in _options) {
+      o.dispose();
+    }
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameCtrl.text.trim();
+    final valid = _options.where((o) => o.name.text.trim().isNotEmpty).toList();
+
+    if (name.isEmpty) {
+      setState(() => _error = 'Nama varian wajib diisi');
+      return;
+    }
+    if (valid.isEmpty) {
+      setState(() => _error = 'Minimal isi satu pilihan');
+      return;
+    }
+
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    Navigator.pop(
+      context,
+      VariantGroup(
+        id: widget.initial?.id ?? stamp.toString(),
+        name: name,
+        required: _required,
+        options: [
+          for (var i = 0; i < valid.length; i++)
+            VariantOption(
+              id: valid[i].id ?? '$stamp$i',
+              name: valid[i].name.text.trim(),
+              extraPrice: _parseNum(valid[i].extraPrice.text),
+              extraCost: _parseNum(valid[i].extraCost.text),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+    return _SheetFrame(
+      title: _isEdit ? 'Edit Varian' : 'Tambah Varian',
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            flex: 5,
-            child: AppTextField(
-              label: 'Nama Add-on',
-              hint: 'cth. Extra Keju',
-              controller: TextEditingController(text: addOn.name)
-                ..selection = TextSelection.fromPosition(
-                    TextPosition(offset: addOn.name.length)),
-              size: AppTextFieldSize.sm,
-              onChanged: (v) {
-                addOn.name = v;
-                onChanged();
-              },
+          AppTextField(
+            label: 'Nama Varian',
+            hint: 'cth. Ukuran, Level Pedas',
+            controller: _nameCtrl,
+            textInputAction: TextInputAction.next,
+          ),
+          const SizedBox(height: 12),
+
+          // Toggle wajib
+          GestureDetector(
+            onTap: () => setState(() => _required = !_required),
+            behavior: HitTestBehavior.opaque,
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Wajib dipilih pelanggan',
+                    style: TextStyle(fontSize: 14, color: AppColors.onBackground),
+                  ),
+                ),
+                Switch(
+                  value: _required,
+                  activeColor: AppColors.primary,
+                  onChanged: (v) => setState(() => _required = v),
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 4,
-            child: AppTextField(
-              label: 'Harga',
-              hint: '0',
-              prefixText: 'Rp ',
-              controller: TextEditingController(
-                  text: addOn.price > 0
-                      ? addOn.price.toStringAsFixed(0)
-                      : '')
-                ..selection = TextSelection.fromPosition(
-                    TextPosition(
-                        offset: (addOn.price > 0
-                                ? addOn.price.toStringAsFixed(0)
-                                : '')
-                            .length)),
-              size: AppTextFieldSize.sm,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (v) {
-                addOn.price = double.tryParse(v) ?? 0;
-                onChanged();
-              },
+
+          const SizedBox(height: 16),
+          const Text(
+            'Pilihan',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.primary),
+          ),
+          const SizedBox(height: 10),
+
+          ..._options.asMap().entries.map((e) {
+            final i = e.key;
+            final o = e.value;
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.card,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AppTextField(
+                          label: 'Pilihan ${i + 1}',
+                          hint: 'cth. Medium',
+                          controller: o.name,
+                          textInputAction: TextInputAction.next,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 18),
+                        child: AppIconButton(
+                          icon: Icons.close,
+                          variant: AppButtonVariant.ghost,
+                          size: AppButtonSize.xs,
+                          onPressed: () => setState(() {
+                            _options.removeAt(i).dispose();
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  AppTextField(
+                    label: 'Harga Jual Tambah',
+                    hint: '0',
+                    prefixText: '+Rp ',
+                    controller: o.extraPrice,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    textInputAction: TextInputAction.next,
+                  ),
+                  const SizedBox(height: 10),
+                  AppTextField(
+                    label: 'Harga Modal Tambah',
+                    hint: '0',
+                    prefixText: '+Rp ',
+                    controller: o.extraCost,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    textInputAction: TextInputAction.done,
+                  ),
+                ],
+              ),
+            );
+          }),
+
+          GestureDetector(
+            onTap: () => setState(() => _options.add(_OptionDraft())),
+            behavior: HitTestBehavior.opaque,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.add_rounded, size: 18, color: AppColors.subtle),
+                  SizedBox(width: 6),
+                  Text('Tambah pilihan', style: TextStyle(fontSize: 13, color: AppColors.subtle)),
+                ],
+              ),
             ),
           ),
-          const SizedBox(width: 6),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: AppIconButton(
-              icon: Icons.delete_outline_rounded,
+        ],
+      ),
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _ErrorText(_error),
+          AppButton(label: _isEdit ? 'Simpan Varian' : 'Tambah Varian', onPressed: _submit),
+          if (_isEdit && widget.onDelete != null) ...[
+            const SizedBox(height: 10),
+            AppButton(
+              label: 'Hapus Varian',
+              prefixIcon: Icons.delete_outline_rounded,
               variant: AppButtonVariant.danger,
-              size: AppButtonSize.xs,
-              onPressed: onRemove,
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onDelete!.call();
+              },
             ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Add-on Sheet ─────────────────────────────────────────────────────────────
+
+class _AddOnSheet extends StatefulWidget {
+  final AddOn? initial;
+  final VoidCallback? onDelete;
+
+  const _AddOnSheet({this.initial, this.onDelete});
+
+  @override
+  State<_AddOnSheet> createState() => _AddOnSheetState();
+}
+
+class _AddOnSheetState extends State<_AddOnSheet> {
+  final _nameCtrl = TextEditingController();
+  final _priceCtrl = TextEditingController();
+  final _costCtrl = TextEditingController();
+  String? _error;
+
+  bool get _isEdit => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final a = widget.initial;
+    if (a != null) {
+      _nameCtrl.text = a.name;
+      _priceCtrl.text = a.price > 0 ? a.price.toStringAsFixed(0) : '';
+      _costCtrl.text = a.costPrice > 0 ? a.costPrice.toStringAsFixed(0) : '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _priceCtrl.dispose();
+    _costCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Nama add-on wajib diisi');
+      return;
+    }
+    Navigator.pop(
+      context,
+      AddOn(
+        id: widget.initial?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+        name: name,
+        price: _parseNum(_priceCtrl.text),
+        costPrice: _parseNum(_costCtrl.text),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _SheetFrame(
+      title: _isEdit ? 'Edit Add-on' : 'Tambah Add-on',
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AppTextField(
+            label: 'Nama Add-on',
+            hint: 'cth. Extra Keju',
+            controller: _nameCtrl,
+            textInputAction: TextInputAction.next,
           ),
+          const SizedBox(height: 12),
+          AppTextField(
+            label: 'Harga Jual',
+            hint: '0',
+            prefixText: 'Rp ',
+            controller: _priceCtrl,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            textInputAction: TextInputAction.next,
+          ),
+          const SizedBox(height: 12),
+          AppTextField(
+            label: 'Harga Modal',
+            hint: '0',
+            prefixText: 'Rp ',
+            controller: _costCtrl,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            textInputAction: TextInputAction.done,
+          ),
+        ],
+      ),
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _ErrorText(_error),
+          AppButton(label: _isEdit ? 'Simpan Add-on' : 'Tambah Add-on', onPressed: _submit),
+          if (_isEdit && widget.onDelete != null) ...[
+            const SizedBox(height: 10),
+            AppButton(
+              label: 'Hapus Add-on',
+              prefixIcon: Icons.delete_outline_rounded,
+              variant: AppButtonVariant.danger,
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onDelete!.call();
+              },
+            ),
+          ],
         ],
       ),
     );

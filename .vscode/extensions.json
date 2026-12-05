@@ -1,0 +1,21 @@
+{
+  "recommendations": [
+    // Flutter & Dart wajib
+    "Dart-Code.dart-code",
+    "Dart-Code.flutter",
+
+    // Theme & icons
+    "zhuangtongfa.material-theme",       // One Dark Pro
+    "PKief.material-icon-theme",          // Icon theme bagus untuk Flutter
+
+    // Font (install manual di luar VS Code)
+    // Download JetBrains Mono: https://www.jetbrains.com/lp/mono/
+    // atau via brew: brew install --cask font-jetbrains-mono
+
+    // Quality of life
+    "usernamehw.errorlens",               // Error inline di editor
+    "streetsidesoftware.code-spell-checker",
+    "mikestead.dotenv",                   // .env highlight
+    "aaron-bond.better-comments"          // Comment coloring
+  ]
+}

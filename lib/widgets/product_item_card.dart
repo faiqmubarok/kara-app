@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+
 import '../models/product.dart';
 import '../theme/app_theme.dart';
+import './product_thumbnail.dart';
 
 // Shared IDR formatter — file lain yang butuh ini bisa import dari sini.
 String formatIdr(double amount) {
@@ -98,21 +100,8 @@ class ProductItemCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // ── Emoji thumbnail ──────────────────────────────────────────
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Center(
-              child: Text(
-                product.emoji ?? '🍽️',
-                style: const TextStyle(fontSize: 28),
-              ),
-            ),
-          ),
+          // ── Thumbnail ────────────────────────────────────────────
+          ProductThumbnail(product: product),
 
           const SizedBox(width: 12),
 
@@ -127,10 +116,7 @@ class ProductItemCard extends StatelessWidget {
                     Flexible(
                       child: Text(
                         product.name,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -146,10 +132,7 @@ class ProductItemCard extends StatelessWidget {
                 // Description
                 Text(
                   product.description,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.subtle,
-                  ),
+                  style: const TextStyle(fontSize: 12, color: AppColors.subtle),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -157,13 +140,7 @@ class ProductItemCard extends StatelessWidget {
                 // Optional subtitle
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.subtle,
-                    ),
-                  ),
+                  Text(subtitle!, style: const TextStyle(fontSize: 12, color: AppColors.subtle)),
                 ],
 
                 const SizedBox(height: 8),
@@ -173,10 +150,7 @@ class ProductItemCard extends StatelessWidget {
                   children: [
                     Text(
                       formatIdr(product.price),
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                      ),
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
@@ -193,7 +167,6 @@ class ProductItemCard extends StatelessWidget {
     );
   }
 }
-
 // ─── Tag badge ────────────────────────────────────────────────────────────────
 
 class _TagBadge extends StatelessWidget {
@@ -204,17 +177,10 @@ class _TagBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: _tagBg(tag),
-        borderRadius: BorderRadius.circular(6),
-      ),
+      decoration: BoxDecoration(color: _tagBg(tag), borderRadius: BorderRadius.circular(6)),
       child: Text(
         tag,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: _tagFg(tag),
-        ),
+        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: _tagFg(tag)),
       ),
     );
   }
