@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../models/category.dart';
 import '../../models/product.dart';
 import '../../providers/cart_provider.dart';
@@ -26,6 +27,9 @@ class _ProductsScreenState extends State<ProductsScreen> {
   String _searchQuery = '';
   bool _loadingProducts = true;
 
+  // Controller dibuat sekali saja supaya teks tidak ter-reset saat rebuild.
+  final TextEditingController _searchController = TextEditingController();
+
   bool get _isAdmin => SessionScope.of(context).user?.can('manage_products') ?? false;
 
   List<Product> get _filtered {
@@ -46,6 +50,12 @@ class _ProductsScreenState extends State<ProductsScreen> {
   void initState() {
     super.initState();
     _loadAll();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadAll() async {
@@ -211,9 +221,14 @@ class _ProductsScreenState extends State<ProductsScreen> {
                   child: AppTextField(
                     label: '',
                     hint: 'Cari produk...',
-                    controller: TextEditingController(),
+                    controller: _searchController,
                     prefixIcon: const Icon(Icons.search, color: AppColors.subtle, size: 20),
-                    onChanged: (v) => setState(() => _searchQuery = v),
+                    onChanged: (v) => setState(() {
+                      _searchQuery = v.trim();
+                      // Saat mencari, otomatis pindah ke "Semua" supaya
+                      // pencarian mencakup semua kategori.
+                      if (_searchQuery.isNotEmpty) _selectedCategoryId = null;
+                    }),
                   ),
                 ),
 

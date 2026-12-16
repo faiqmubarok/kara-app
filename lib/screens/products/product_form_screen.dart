@@ -10,6 +10,7 @@ import '../../services/category_service.dart';
 import '../../services/product_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
+import '../../widgets/app_sheet_frame.dart';
 import '../../widgets/app_text_field.dart';
 
 class ProductFormScreen extends StatefulWidget {
@@ -129,16 +130,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   // ── Bottom sheets ─────────────────────────────────────────────────────────
 
   Future<T?> _showSheet<T>(Widget child) {
-    return showModalBottomSheet<T>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: AppColors.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => child,
-    );
+    return AppSheetFrame.show<T>(context, (_) => child);
   }
 
   Future<void> _openVariantSheet({int? index}) async {
@@ -769,68 +761,6 @@ class _SummaryTile extends StatelessWidget {
   }
 }
 
-// ─── Sheet scaffold (dipakai bareng oleh sheet varian & add-on) ───────────────
-
-class _SheetFrame extends StatelessWidget {
-  final String title;
-  final Widget body;
-  final Widget footer;
-
-  const _SheetFrame({required this.title, required this.body, required this.footer});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.border,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded, color: AppColors.subtle),
-                ),
-              ],
-            ),
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-              child: body,
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(padding: const EdgeInsets.fromLTRB(20, 4, 20, 16), child: footer),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ErrorText extends StatelessWidget {
   final String? text;
   const _ErrorText(this.text);
@@ -940,7 +870,7 @@ class _VariantSheetState extends State<_VariantSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return _SheetFrame(
+    return AppSheetFrame(
       title: _isEdit ? 'Edit Varian' : 'Tambah Varian',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1141,7 +1071,7 @@ class _AddOnSheetState extends State<_AddOnSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return _SheetFrame(
+    return AppSheetFrame(
       title: _isEdit ? 'Edit Add-on' : 'Tambah Add-on',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

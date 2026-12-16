@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'config/supabase_config.dart';
 import 'providers/cart_provider.dart';
 import 'providers/session_provider.dart';
@@ -15,7 +17,10 @@ import 'widgets/auth_guard.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Supabase.initialize(url: SupabaseConfig.url, anonKey: SupabaseConfig.anonKey);
+  await Supabase.initialize(
+    url: SupabaseConfig.url,
+    publishableKey: SupabaseConfig.anonKey,
+  );
   SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
@@ -50,10 +55,18 @@ class _KaraAppState extends State<KaraApp> {
           title: 'Kara Coffee',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('id', 'ID'), Locale('en', 'US')],
+          locale: const Locale('id', 'ID'),
           home: const SplashScreen(),
           routes: {
             '/login': (context) => const LoginScreen(),
             '/main': (context) => const AuthGuard(child: MainNavigation()),
+            '/transactions': (context) => const AuthGuard(child: MainNavigation.transactions()),
             '/cart': (context) => const AuthGuard(child: CartScreen()),
             '/payment': (context) => const AuthGuard(child: PaymentScreen()),
             '/categories': (context) => const AuthGuard(child: CategoriesScreen()),

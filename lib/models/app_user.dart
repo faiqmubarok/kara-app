@@ -10,6 +10,7 @@ extension UserRoleX on UserRole {
 class AppUser {
   final String id;
   final String email;
+  final String? username; // profiles.username, ditetapkan sekali oleh owner
   final String? displayName; // user_metadata.display_name
   final String? phone;       // user_metadata.phone
   final String? avatarUrl;   // user_metadata.avatar_url
@@ -18,6 +19,7 @@ class AppUser {
   const AppUser({
     required this.id,
     required this.email,
+    this.username,
     this.displayName,
     this.phone,
     this.avatarUrl,
@@ -34,6 +36,7 @@ class AppUser {
     return AppUser(
       id: json['id'] as String,
       email: json['email'] as String? ?? '',
+      username: json['username'] as String?,
       displayName: json['display_name'] as String?,
       phone: json['phone'] as String?,
       avatarUrl: json['avatar_url'] as String?,

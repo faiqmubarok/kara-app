@@ -16,6 +16,8 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
+  final _usernameCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
 
@@ -31,9 +33,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final user = SessionScope.userOf(context);
+    _usernameCtrl.text = user?.username ?? '';
+    _emailCtrl.text = user?.email ?? '';
     if (!_initialized) {
       _initialized = true;
-      final user = SessionScope.userOf(context);
       _originalName = user?.displayName ?? '';
       _originalPhone = user?.phone ?? '';
       _nameCtrl.text = _originalName;
@@ -52,6 +56,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   void dispose() {
+    _usernameCtrl.dispose();
+    _emailCtrl.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     super.dispose();
@@ -218,6 +224,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   const SizedBox(height: 32),
 
                   // ── Fields ─────────────────────────────────────────
+                  if (AuthService.useUsername) ...[
+                    AppTextField(
+                      label: 'Username',
+                      hint: 'Belum ditetapkan',
+                      controller: _usernameCtrl,
+                      readOnly: true,
+                      suffixIcon: const Icon(Icons.lock_outline,
+                          size: 16, color: AppColors.subtle),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      user?.username == null
+                          ? 'Hubungi manajer untuk menetapkan username.'
+                          : 'Username tidak dapat diubah.',
+                      style: const TextStyle(fontSize: 13, color: AppColors.primaryLight),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   AppTextField(
                     label: 'Nama Tampil',
                     hint: 'Nama yang ditampilkan di aplikasi',
@@ -242,9 +266,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                   AppTextField(
                     label: 'Email',
-                    hint: '',
-                    controller:
-                        TextEditingController(text: user?.email ?? ''),
+                    controller: _emailCtrl,
                     readOnly: true,
                     suffixIcon: const Icon(Icons.lock_outline,
                         size: 16, color: AppColors.border),

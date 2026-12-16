@@ -1,26 +1,42 @@
 import 'package:flutter/material.dart';
 
+import '../models/app_user.dart';
+import '../providers/session_provider.dart';
 import '../theme/app_theme.dart';
 import 'products/products_screen.dart';
 import 'orders/orders_screen.dart';
 import 'promos/promos_screen.dart';
 import 'settings/settings_screen.dart';
+import 'transactions/transactions_screen.dart';
 
 class MainNavigation extends StatefulWidget {
-  const MainNavigation({super.key});
+  static const _transactionsIndex = 2;
+  final int _initialIndex;
+
+  const MainNavigation({super.key}) : _initialIndex = 0;
+  const MainNavigation.transactions({super.key}) : _initialIndex = _transactionsIndex;
 
   @override
   State<MainNavigation> createState() => _MainNavigationState();
 }
 
 class _MainNavigationState extends State<MainNavigation> {
-  int _currentIndex = 0;
+  late int _currentIndex = widget._initialIndex;
 
-  final List<Widget> _screens = [
-    const ProductsScreen(),
-    const PromosScreen(),
-    const OrdersScreen(),
-    const SettingsScreen(),
+  // Kasir: Produk, Promo, Pesanan, Pengaturan
+  static const List<Widget> _cashierScreens = [
+    ProductsScreen(),
+    PromosScreen(),
+    OrdersScreen(),
+    SettingsScreen(),
+  ];
+
+  // Admin/Owner: Produk, Promo, Transaksi, Pengaturan
+  static const List<Widget> _adminScreens = [
+    ProductsScreen(),
+    PromosScreen(),
+    TransactionsScreen(),
+    SettingsScreen(),
   ];
 
   void _onTabTapped(int index) {
@@ -31,9 +47,17 @@ class _MainNavigationState extends State<MainNavigation> {
 
   @override
   Widget build(BuildContext context) {
+    final user = SessionScope.of(context).user;
+    final isAdmin = user?.role == UserRole.admin;
+    final screens = isAdmin ? _adminScreens : _cashierScreens;
+
     return Scaffold(
-      body: _screens[_currentIndex],
-      bottomNavigationBar: _BottomNavBar(currentIndex: _currentIndex, onTap: _onTabTapped),
+      body: screens[_currentIndex],
+      bottomNavigationBar: _BottomNavBar(
+        currentIndex: _currentIndex,
+        onTap: _onTabTapped,
+        isAdmin: isAdmin,
+      ),
     );
   }
 }
@@ -43,8 +67,9 @@ class _MainNavigationState extends State<MainNavigation> {
 class _BottomNavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
+  final bool isAdmin;
 
-  const _BottomNavBar({required this.currentIndex, required this.onTap});
+  const _BottomNavBar({required this.currentIndex, required this.onTap, required this.isAdmin});
 
   @override
   Widget build(BuildContext context) {
@@ -77,9 +102,9 @@ class _BottomNavBar extends StatelessWidget {
               ),
               _NavItem(
                 icon: Icons.receipt_long_outlined,
-                label: 'Pesanan',
-                isSelected: currentIndex == 2,
-                onTap: () => onTap(2),
+                label: isAdmin ? 'Transaksi' : 'Pesanan',
+                isSelected: currentIndex == MainNavigation._transactionsIndex,
+                onTap: () => onTap(MainNavigation._transactionsIndex),
               ),
               _NavItem(
                 icon: Icons.settings_outlined,
