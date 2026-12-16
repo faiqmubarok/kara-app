@@ -1,17 +1,72 @@
-# kara_app
+# Kara Coffee — Point of Sale App
 
-A new Flutter project.
+Aplikasi kasir (POS) untuk Kara Coffee, dibangun dengan Flutter dan Supabase.
 
-## Getting Started
+## Fitur
 
-This project is a starting point for a Flutter application.
+- Autentikasi kasir dengan Supabase Auth
+- Manajemen menu dan kategori produk
+- Keranjang belanja dan proses pembayaran
+- Ekspor data transaksi ke Excel
+- Berbagi laporan via share sheet
+- Upload foto produk menggunakan kamera atau galeri
 
-A few resources to get you started if this is your first Flutter project:
+## Tech Stack
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+- **Flutter** — UI framework
+- **Supabase** — Backend (database, auth, storage)
+- **excel** — Generate laporan Excel
+- **share_plus** — Berbagi file/laporan
+- **image_picker** — Upload foto produk
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Memulai
+
+### Prasyarat
+
+- Flutter SDK `^3.14.0`
+- Akun dan project Supabase
+
+### Setup
+
+1. Clone repository ini.
+2. Salin [contoh konfigurasi](lib/config/supabase_config.example.dart) ke
+   `lib/config/supabase_config.dart`. Isi `anonKey` dengan **Publishable key**
+   (`sb_publishable_…`) dari **Settings → API Keys** di project yang sama.
+
+   ```dart
+   class SupabaseConfig {
+     static const String url = 'YOUR_SUPABASE_URL';
+     static const String anonKey = 'sb_publishable_...';
+   }
+   ```
+
+3. Install dependencies:
+
+   ```bash
+   flutter pub get
+   ```
+
+4. Jalankan aplikasi:
+
+   ```bash
+   flutter run -d chrome
+   ```
+
+### Login username
+
+Aplikasi memakai username dan password secara bawaan. Untuk setup Supabase
+atau rollback ke login email, ikuti [panduan Supabase dan Flutter](supabase/README.md).
+
+## Struktur Direktori
+
+```
+lib/
+├── config/         # Konfigurasi Supabase
+├── providers/      # State management (cart, session)
+├── screens/        # Halaman-halaman utama
+│   ├── cart/
+│   ├── categories/
+│   └── payment/
+├── theme/          # App theme
+└── widgets/        # Widget reusable (auth guard, dll)
+```
