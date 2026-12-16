@@ -2,11 +2,17 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/app_user.dart';
 
+enum LoginFailure implements Exception { invalidCredentials, rateLimited, unavailable }
+
 /// Semua operasi auth dan session lewat sini.
 class AuthService {
   AuthService._();
 
   static final _sb = Supabase.instance.client;
+
+  // Hanya build rollback yang memakai login email.
+  static bool get useUsername =>
+      const bool.fromEnvironment('KARA_USERNAME_LOGIN', defaultValue: true);
 
   // ── Current session ───────────────────────────────────────────────────────
 
@@ -16,20 +22,60 @@ class AuthService {
   // ── Sign in ───────────────────────────────────────────────────────────────
 
   static Future<AppUser> signIn({
-    required String email,
+    required String identifier,
     required String password,
   }) async {
-    final res = await _sb.auth.signInWithPassword(
-      email: email.trim().toLowerCase(),
-      password: password,
-    );
-    final userId = res.user?.id;
-    final resolvedEmail = res.user?.email ?? '';
-    final meta = res.user?.userMetadata;
-    if (userId == null) {
-      throw const AuthException('Login gagal. Periksa email dan password.');
+    final normalized = identifier.trim().toLowerCase();
+    final AuthResponse response;
+    try {
+      response = useUsername
+          ? await _signInWithUsername(normalized, password)
+          : await _sb.auth.signInWithPassword(email: normalized, password: password);
+    } on AuthException catch (e) {
+      if (e.statusCode == '429') throw LoginFailure.rateLimited;
+      if (!useUsername && ['400', '401', '403', '422'].contains(e.statusCode)) {
+        throw LoginFailure.invalidCredentials;
+      }
+      throw LoginFailure.unavailable;
     }
-    return _fetchProfile(userId, resolvedEmail, meta);
+
+    final user = response.session?.user;
+    if (user == null) throw LoginFailure.unavailable;
+    try {
+      final profile = await _fetchProfile(user.id, user.email ?? '', user.userMetadata);
+      if (useUsername && profile.username != normalized) {
+        throw LoginFailure.unavailable;
+      }
+      return profile;
+    } catch (_) {
+      // Jangan biarkan sesi login baru aktif tanpa profil yang sesuai.
+      await _sb.auth.signOut(scope: SignOutScope.local);
+      rethrow;
+    }
+  }
+
+  static Future<AuthResponse> _signInWithUsername(String username, String password) async {
+    final FunctionResponse response;
+    try {
+      response = await _sb.functions.invoke(
+        'login-username',
+        body: {'username': username, 'password': password},
+      ).timeout(const Duration(seconds: 15));
+    } on FunctionException catch (e) {
+      if (e.status == 429) throw LoginFailure.rateLimited;
+      if (e.details case {'code': 'invalid_credentials'} when e.status == 401) {
+        throw LoginFailure.invalidCredentials;
+      }
+      throw LoginFailure.unavailable;
+    }
+
+    if (response.data case {
+      'access_token': String accessToken,
+      'refresh_token': String refreshToken,
+    }) {
+      return _sb.auth.setSession(refreshToken, accessToken: accessToken);
+    }
+    throw LoginFailure.unavailable;
   }
 
   // ── Sign out ──────────────────────────────────────────────────────────────
@@ -126,7 +172,7 @@ class AuthService {
   ) async {
     final data = await _sb
         .from('profiles')
-        .select('id, role')
+        .select(useUsername ? 'id, role, username' : 'id, role')
         .eq('id', userId)
         .single();
 

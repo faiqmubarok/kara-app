@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../services/auth_service.dart';
 import '../providers/session_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_button.dart';
 import '../widgets/app_text_field.dart';
+import '../widgets/kara_logo.dart';
 import 'main_navigation.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -15,17 +16,19 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen>
-    with SingleTickerProviderStateMixin {
-  final _emailCtrl = TextEditingController();
+class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
+  final _identifierCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
-  final _emailFocus = FocusNode();
+  final _identifierFocus = FocusNode();
   final _passwordFocus = FocusNode();
+
+  bool get _useUsername => AuthService.useUsername;
+  String get _identifierLabel => _useUsername ? 'Username' : 'Email';
 
   bool _obscurePassword = true;
   bool _isLoading = false;
 
-  String? _emailError;
+  String? _identifierError;
   String? _passwordError;
 
   late final AnimationController _animCtrl;
@@ -35,10 +38,7 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
-    _animCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
+    _animCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 600));
     _fadeAnim = CurvedAnimation(parent: _animCtrl, curve: Curves.easeOut);
     _slideAnim = Tween<Offset>(
       begin: const Offset(0, 0.08),
@@ -49,19 +49,21 @@ class _LoginScreenState extends State<LoginScreen>
       if (mounted) _animCtrl.forward();
     });
 
-    SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.dark,
-      statusBarBrightness: Brightness.light,
-    ));
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
+    );
   }
 
   @override
   void dispose() {
     _animCtrl.dispose();
-    _emailCtrl.dispose();
+    _identifierCtrl.dispose();
     _passwordCtrl.dispose();
-    _emailFocus.dispose();
+    _identifierFocus.dispose();
     _passwordFocus.dispose();
     super.dispose();
   }
@@ -69,33 +71,38 @@ class _LoginScreenState extends State<LoginScreen>
   // ── Validation ────────────────────────────────────────────────────────────
 
   bool _validate() {
-    final emailVal = _emailCtrl.text.trim();
+    final identifier = _identifierCtrl.text.trim();
     final passwordVal = _passwordCtrl.text;
-    String? eErr, pErr;
+    String? identifierError, passwordError;
 
-    if (emailVal.isEmpty) {
-      eErr = 'Email tidak boleh kosong';
-    } else if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(emailVal)) {
-      eErr = 'Format email tidak valid';
+    if (identifier.isEmpty) {
+      identifierError = '$_identifierLabel wajib diisi';
+    } else if (_useUsername) {
+      if (!RegExp(r'^[a-zA-Z][a-zA-Z0-9_]{2,23}$').hasMatch(identifier)) {
+        identifierError = 'Gunakan 3–24 huruf, angka, atau garis bawah. Awali dengan huruf.';
+      }
+    } else if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(identifier)) {
+      identifierError = 'Format email tidak valid';
     }
 
     if (passwordVal.isEmpty) {
-      pErr = 'Password tidak boleh kosong';
+      passwordError = 'Password wajib diisi';
     } else if (passwordVal.length < 6) {
-      pErr = 'Password minimal 6 karakter';
+      passwordError = 'Password minimal 6 karakter';
     }
 
     setState(() {
-      _emailError = eErr;
-      _passwordError = pErr;
+      _identifierError = identifierError;
+      _passwordError = passwordError;
     });
 
-    return eErr == null && pErr == null;
+    return identifierError == null && passwordError == null;
   }
 
   // ── Login ─────────────────────────────────────────────────────────────────
 
   Future<void> _onLogin() async {
+    if (_isLoading) return;
     FocusScope.of(context).unfocus();
     if (!_validate()) return;
 
@@ -103,7 +110,7 @@ class _LoginScreenState extends State<LoginScreen>
 
     try {
       final user = await AuthService.signIn(
-        email: _emailCtrl.text.trim(),
+        identifier: _identifierCtrl.text,
         password: _passwordCtrl.text,
       );
 
@@ -115,16 +122,19 @@ class _LoginScreenState extends State<LoginScreen>
         PageRouteBuilder(
           transitionDuration: const Duration(milliseconds: 400),
           pageBuilder: (_, anim, __) => const MainNavigation(),
-          transitionsBuilder: (_, anim, __, child) =>
-              FadeTransition(opacity: anim, child: child),
+          transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
         ),
       );
-    } on AuthException catch (e) {
+    } on LoginFailure catch (failure) {
       if (!mounted) return;
-      _showError(e.message);
+      _showError(switch (failure) {
+        LoginFailure.invalidCredentials => '$_identifierLabel atau password salah.',
+        LoginFailure.rateLimited => 'Terlalu banyak percobaan. Coba lagi nanti.',
+        LoginFailure.unavailable => 'Tidak dapat masuk saat ini. Silakan coba lagi.',
+      });
     } catch (_) {
       if (!mounted) return;
-      _showError('Terjadi kesalahan. Silakan coba lagi.');
+      _showError('Tidak dapat masuk saat ini. Silakan coba lagi.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -138,17 +148,17 @@ class _LoginScreenState extends State<LoginScreen>
             const Icon(Icons.error_outline, color: Colors.white, size: 18),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(message,
-                  style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w500)),
+              child: Text(
+                message,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              ),
             ),
           ],
         ),
         backgroundColor: const Color(0xFFB91C1C),
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.all(16),
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         duration: const Duration(seconds: 4),
       ),
     );
@@ -158,38 +168,46 @@ class _LoginScreenState extends State<LoginScreen>
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
+    final compact = MediaQuery.sizeOf(context).height < 700;
 
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: size.height),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: FadeTransition(
-                opacity: _fadeAnim,
-                child: SlideTransition(
-                  position: _slideAnim,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(height: size.height * 0.08),
-                      _buildHeader(),
-                      SizedBox(height: size.height * 0.055),
-                      _buildEmailField(),
-                      const SizedBox(height: 16),
-                      _buildPasswordField(),
-                      const SizedBox(height: 10),
-                      _buildForgotPassword(),
-                      const SizedBox(height: 32),
-                      _buildLoginButton(),
-                      const SizedBox(height: 48),
-                      _buildFooter(),
-                      const SizedBox(height: 32),
-                    ],
+        child: Center(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 28, vertical: compact ? 20 : 32),
+                child: FadeTransition(
+                  opacity: _fadeAnim,
+                  child: SlideTransition(
+                    position: _slideAnim,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(child: KaraLogo(width: compact ? 152 : 192)),
+                        SizedBox(height: compact ? 24 : 40),
+                        _buildHeader(),
+                        SizedBox(height: compact ? 20 : 28),
+                        AutofillGroup(
+                          child: Column(
+                            children: [
+                              _buildIdentifierField(),
+                              const SizedBox(height: 16),
+                              _buildPasswordField(),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        _buildForgotPassword(),
+                        SizedBox(height: compact ? 20 : 32),
+                        _buildLoginButton(),
+                        SizedBox(height: compact ? 28 : 48),
+                        _buildFooter(compact: compact),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -204,19 +222,8 @@ class _LoginScreenState extends State<LoginScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: const Icon(Icons.coffee_rounded,
-              color: Colors.white, size: 24),
-        ),
-        const SizedBox(height: 28),
         const Text(
-          'Masuk ke\nKara Coffee',
+          'Masuk ke akun',
           style: TextStyle(
             color: AppColors.primary,
             fontSize: 30,
@@ -227,37 +234,38 @@ class _LoginScreenState extends State<LoginScreen>
         ),
         const SizedBox(height: 8),
         const Text(
-          'Gunakan akun kasir yang telah diberikan\noleh manager.',
-          style: TextStyle(
-            color: AppColors.subtle,
-            fontSize: 14,
-            height: 1.5,
-          ),
+          'Gunakan akun kasir dari manajer.',
+          style: TextStyle(color: AppColors.primaryLight, fontSize: 14, height: 1.5),
         ),
       ],
     );
   }
 
-  Widget _buildEmailField() {
+  Widget _buildIdentifierField() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         AppTextField(
-          label: 'Email',
-          hint: 'contoh@email.com',
-          controller: _emailCtrl,
-          focusNode: _emailFocus,
-          keyboardType: TextInputType.emailAddress,
+          label: _identifierLabel,
+          hint: _useUsername ? 'Masukkan username' : 'contoh@email.com',
+          controller: _identifierCtrl,
+          focusNode: _identifierFocus,
+          keyboardType: _useUsername ? TextInputType.text : TextInputType.emailAddress,
+          autofillHints: [_useUsername ? AutofillHints.username : AutofillHints.email],
+          autocorrect: false,
+          enableSuggestions: false,
           textInputAction: TextInputAction.next,
-          prefixIcon: const Icon(Icons.email_outlined,
-              size: 20, color: AppColors.subtle),
-          onSubmitted: (_) =>
-              FocusScope.of(context).requestFocus(_passwordFocus),
+          prefixIcon: Icon(
+            _useUsername ? Icons.person_outline_rounded : Icons.email_outlined,
+            size: 20,
+            color: AppColors.subtle,
+          ),
+          onSubmitted: (_) => FocusScope.of(context).requestFocus(_passwordFocus),
           onChanged: (_) {
-            if (_emailError != null) setState(() => _emailError = null);
+            if (_identifierError != null) setState(() => _identifierError = null);
           },
         ),
-        if (_emailError != null) _errorText(_emailError!),
+        if (_identifierError != null) _errorText(_identifierError!),
       ],
     );
   }
@@ -272,24 +280,23 @@ class _LoginScreenState extends State<LoginScreen>
           controller: _passwordCtrl,
           focusNode: _passwordFocus,
           obscureText: _obscurePassword,
+          autofillHints: const [AutofillHints.password],
+          autocorrect: false,
+          enableSuggestions: false,
           textInputAction: TextInputAction.done,
-          prefixIcon: const Icon(Icons.lock_outline_rounded,
-              size: 20, color: AppColors.subtle),
-          suffixIcon: GestureDetector(
-            onTap: () =>
-                setState(() => _obscurePassword = !_obscurePassword),
-            child: Icon(
-              _obscurePassword
-                  ? Icons.visibility_off_outlined
-                  : Icons.visibility_outlined,
+          prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20, color: AppColors.subtle),
+          suffixIcon: IconButton(
+            tooltip: _obscurePassword ? 'Tampilkan password' : 'Sembunyikan password',
+            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+            icon: Icon(
+              _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
               size: 20,
               color: AppColors.subtle,
             ),
           ),
           onSubmitted: (_) => _onLogin(),
           onChanged: (_) {
-            if (_passwordError != null)
-              setState(() => _passwordError = null);
+            if (_passwordError != null) setState(() => _passwordError = null);
           },
         ),
         if (_passwordError != null) _errorText(_passwordError!),
@@ -298,13 +305,12 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   Widget _errorText(String msg) => Padding(
-        padding: const EdgeInsets.only(top: 6, left: 4),
-        child: Text(msg,
-            style: const TextStyle(
-                fontSize: 12,
-                color: Color(0xFFB91C1C),
-                fontWeight: FontWeight.w400)),
-      );
+    padding: const EdgeInsets.only(top: 6, left: 4),
+    child: Text(
+      msg,
+      style: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C), fontWeight: FontWeight.w400),
+    ),
+  );
 
   Widget _buildForgotPassword() {
     return Align(
@@ -317,8 +323,7 @@ class _LoginScreenState extends State<LoginScreen>
               backgroundColor: AppColors.primaryLight,
               behavior: SnackBarBehavior.floating,
               margin: const EdgeInsets.all(16),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
           );
         },
@@ -327,11 +332,10 @@ class _LoginScreenState extends State<LoginScreen>
           minimumSize: Size.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
-        child: const Text('Lupa password?',
-            style: TextStyle(
-                color: AppColors.subtle,
-                fontSize: 13,
-                fontWeight: FontWeight.w500)),
+        child: const Text(
+          'Lupa password?',
+          style: TextStyle(color: AppColors.subtle, fontSize: 13, fontWeight: FontWeight.w500),
+        ),
       ),
     );
   }
@@ -345,24 +349,24 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
-  Widget _buildFooter() {
+  Widget _buildFooter({required bool compact}) {
     return Center(
       child: Column(
         children: [
-          Container(width: 40, height: 1, color: AppColors.border),
-          const SizedBox(height: 20),
-          Row(
+          if (!compact) ...[
+            Container(width: 40, height: 1, color: AppColors.border),
+            const SizedBox(height: 20),
+          ],
+          const Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.shield_outlined,
-                  size: 13, color: AppColors.subtle.withOpacity(0.6)),
-              const SizedBox(width: 6),
-              Text(
-                'Kara Coffee POS v1.0.0',
-                style: TextStyle(
-                  color: AppColors.subtle.withOpacity(0.6),
-                  fontSize: 12,
-                  letterSpacing: 0.3,
+              Icon(Icons.shield_outlined, size: 13, color: AppColors.subtle),
+              SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Kara Coffee POS v1.0.0',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.subtle, fontSize: 12, letterSpacing: 0.3),
                 ),
               ),
             ],
