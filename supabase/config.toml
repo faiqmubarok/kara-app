@@ -1,0 +1,12 @@
+project_id = "kara-app"
+
+[auth]
+enable_signup = false
+
+[auth.email]
+# Provider email tetap dipakai; pendaftaran publik dibatasi di [auth].
+enable_confirmations = true
+
+[functions.login-username]
+# Login terjadi sebelum pengguna memiliki JWT. Handler memeriksa API key publik.
+verify_jwt = false

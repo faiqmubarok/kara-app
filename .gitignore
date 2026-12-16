@@ -52,3 +52,6 @@ app.*.map.json
 
 # Supabase credentials — jangan commit ke repo
 lib/config/supabase_config.dart
+supabase/.env
+supabase/functions/.env*
+supabase/.temp/
