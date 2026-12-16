@@ -2,10 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/cart_item.dart';
+import '../../models/order.dart';
+import '../../models/promo.dart';
 import '../../providers/cart_provider.dart';
+import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
 import '../../widgets/product_item_card.dart' show formatIdr;
+import 'payment_success_dialog.dart';
 
 enum PaymentMethod { cash, qris }
 
@@ -14,6 +18,7 @@ class PaymentArgs {
   final double subtotal;
   final double discount;
   final double total;
+  final Promo? promo;
   final String? orderNo;
   final String? table;
 
@@ -21,6 +26,7 @@ class PaymentArgs {
     required this.subtotal,
     required this.discount,
     required this.total,
+    this.promo,
     this.orderNo,
     this.table,
   });
@@ -37,9 +43,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
   // Ubah ke false kalau nama pelanggan boleh dikosongkan
   static const bool _requireCustomerName = true;
 
-  // Path gambar QRIS statis toko (daftarkan di pubspec.yaml)
-  static const String _qrisAsset = 'assets/images/qris.png';
-
   PaymentArgs? _argsOrNull;
   bool _argsReady = false;
 
@@ -51,6 +54,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   double? _cashPaid;
   bool _qrisReceived = false;
   bool _processing = false;
+  bool _nameTouched = false;
 
   double get _total => _args.total;
 
@@ -78,9 +82,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 
   // ── Computed ──────────────────────────────────────────────────────────────
-
-  String get _orderNo =>
-      _args.orderNo ?? '#${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
 
   double get _change {
     final paid = _cashPaid ?? 0;
@@ -115,17 +116,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
   }
 
-  String get _confirmHint {
-    if (!_nameValid) return 'Isi nama pelanggan dulu';
-    if (_method == PaymentMethod.cash) {
-      if (_cashPaid == null) return 'Masukkan jumlah uang yang diterima';
-      if (_cashPaid! < _total) return 'Uang yang diterima belum cukup';
-    } else if (!_qrisReceived) {
-      return 'Centang setelah pembayaran QRIS diterima';
-    }
-    return '';
-  }
-
   // ── Actions ───────────────────────────────────────────────────────────────
 
   void _setCash(double amount) => setState(() {
@@ -135,21 +125,53 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   Future<void> _confirm() async {
     if (!_canConfirm) return;
+    FocusScope.of(context).unfocus();
     setState(() => _processing = true);
 
     final cart = CartScope.of(context);
     final customer = _nameCtrl.text.trim();
-
-    // TODO: simpan order ke database/API di sini
-    // (customer, cart.items, _args.subtotal, _args.discount, _args.total,
-    //  _method, _cashPaid, _change)
-
-    final change = _change;
     final method = _method;
-    cart.clear();
+    final change = _change;
 
+    final Order order;
+    try {
+      // Simpan order ke Supabase
+      order = await OrderService.createOrder(
+        cartItems: cart.items,
+        subtotal: _args.subtotal,
+        discountAmount: _args.discount,
+        total: _args.total,
+        paymentMethod: method == PaymentMethod.cash
+            ? PaymentMethodType.cash
+            : PaymentMethodType.qris,
+        promo: _args.promo,
+        customerName: customer.isNotEmpty ? customer : null,
+        tableNumber: _args.table,
+        cashTendered: method == PaymentMethod.cash ? _cashPaid : null,
+        changeAmount: method == PaymentMethod.cash ? change : null,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _processing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal membuat pesanan: ${e.toString()}'),
+          backgroundColor: const Color(0xFFB91C1C),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    cart.clear();
     if (!mounted) return;
-    await _showSuccess(customer: customer, method: method, change: change);
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PaymentSuccessDialog(order: order),
+    );
+    if (!mounted) return;
+    Navigator.of(context).pushNamedAndRemoveUntil('/transactions', (_) => false);
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
@@ -168,71 +190,62 @@ class _PaymentScreenState extends State<PaymentScreen> {
           onPressed: _processing ? null : () => Navigator.pop(context),
           icon: const Icon(Icons.arrow_back_ios_new_rounded, color: AppColors.primary, size: 20),
         ),
-        title: Column(
-          children: [
-            const Text(
-              'Pembayaran',
-              style: TextStyle(color: AppColors.primary, fontSize: 17, fontWeight: FontWeight.w600),
-            ),
-            Text(
-              'Pesanan $_orderNo',
-              style: const TextStyle(
-                color: AppColors.subtle,
-                fontSize: 12,
-                fontWeight: FontWeight.normal,
-              ),
-            ),
-          ],
+        title: const Text(
+          'Pembayaran',
+          style: TextStyle(color: AppColors.primary, fontSize: 17, fontWeight: FontWeight.w600),
         ),
         centerTitle: true,
       ),
-      body: GestureDetector(
-        onTap: () => FocusScope.of(context).unfocus(),
-        behavior: HitTestBehavior.translucent,
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildTotalCard(items),
-                    const SizedBox(height: 12),
-                    _buildItemSummary(items),
-                    const SizedBox(height: 24),
-                    _sectionTitle(
-                      'Nama Pelanggan'
-                      '${_requireCustomerName ? '' : ' (opsional)'}',
-                    ),
-                    const SizedBox(height: 12),
-                    _buildNameField(),
-                    const SizedBox(height: 24),
-                    _sectionTitle('Metode Pembayaran'),
-                    const SizedBox(height: 12),
-                    _MethodTile(
-                      icon: Icons.payments_outlined,
-                      title: 'Tunai',
-                      subtitle: 'Bayar di kasir',
-                      isSelected: _method == PaymentMethod.cash,
-                      onTap: () => setState(() => _method = PaymentMethod.cash),
-                    ),
-                    _MethodTile(
-                      icon: Icons.qr_code_scanner_rounded,
-                      title: 'QRIS',
-                      subtitle: 'GoPay, OVO, Dana, ShopeePay, m-banking',
-                      isSelected: _method == PaymentMethod.qris,
-                      onTap: () => setState(() => _method = PaymentMethod.qris),
-                    ),
-                    const SizedBox(height: 12),
-                    if (_method == PaymentMethod.cash) _buildCashSection(),
-                    if (_method == PaymentMethod.qris) _buildQrisSection(),
-                  ],
+      body: PopScope(
+        canPop: !_processing,
+        child: GestureDetector(
+          onTap: () => FocusScope.of(context).unfocus(),
+          behavior: HitTestBehavior.translucent,
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildTotalCard(items),
+                      const SizedBox(height: 12),
+                      _buildItemSummary(items),
+                      const SizedBox(height: 24),
+                      _sectionTitle(
+                        'Nama Pelanggan'
+                        '${_requireCustomerName ? '' : ' (opsional)'}',
+                      ),
+                      const SizedBox(height: 12),
+                      _buildNameField(),
+                      const SizedBox(height: 24),
+                      _sectionTitle('Metode Pembayaran'),
+                      const SizedBox(height: 12),
+                      _MethodTile(
+                        icon: Icons.payments_outlined,
+                        title: 'Tunai',
+                        subtitle: 'Bayar di kasir',
+                        isSelected: _method == PaymentMethod.cash,
+                        onTap: () => setState(() => _method = PaymentMethod.cash),
+                      ),
+                      _MethodTile(
+                        icon: Icons.qr_code_scanner_rounded,
+                        title: 'QRIS',
+                        subtitle: 'GoPay, OVO, Dana, ShopeePay, m-banking',
+                        isSelected: _method == PaymentMethod.qris,
+                        onTap: () => setState(() => _method = PaymentMethod.qris),
+                      ),
+                      const SizedBox(height: 12),
+                      if (_method == PaymentMethod.cash) _buildCashSection(),
+                      if (_method == PaymentMethod.qris) _buildQrisSection(),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            _buildBottomBar(),
-          ],
+              _buildBottomBar(),
+            ],
+          ),
         ),
       ),
     );
@@ -332,11 +345,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
   );
 
   Widget _buildItemSummary(List<CartItem> items) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.card,
+    return Material(
+      color: AppColors.card,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
+        side: const BorderSide(color: AppColors.border),
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -391,21 +405,38 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 
   Widget _buildNameField() {
-    return TextField(
-      controller: _nameCtrl,
-      textCapitalization: TextCapitalization.words,
-      textInputAction: TextInputAction.done,
-      maxLength: 40,
-      onChanged: (_) => setState(() {}),
-      decoration: _inputDecoration(
-        label: 'Nama pelanggan',
-        prefixIcon: const Icon(Icons.person_outline_rounded, color: AppColors.subtle, size: 20),
-      ).copyWith(counterText: ''),
+    final hasError = _nameTouched && !_nameValid;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _nameCtrl,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.done,
+          maxLength: 40,
+          onChanged: (_) => setState(() => _nameTouched = true),
+          decoration: _inputDecoration(
+            label: 'Nama pelanggan',
+            prefixIcon: const Icon(Icons.person_outline_rounded, color: AppColors.subtle, size: 20),
+            hasError: hasError,
+          ).copyWith(counterText: ''),
+        ),
+        if (hasError) _fieldError('Nama pelanggan wajib diisi'),
+      ],
+    );
+  }
+
+  /// Teks error sejajar (rata kiri) dengan input, style ikut theme.
+  Widget _fieldError(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(text, style: TextStyle(fontSize: 12, color: Colors.red.shade600)),
     );
   }
 
   Widget _buildCashSection() {
     final quick = _quickAmounts;
+    final cashError = _cashPaid != null && _cashPaid! < _total;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -449,9 +480,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
           controller: _cashCtrl,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: _inputDecoration(label: 'Nominal lainnya', prefixText: 'Rp '),
+          decoration: _inputDecoration(
+            label: 'Nominal lainnya',
+            prefixText: 'Rp ',
+            hasError: cashError,
+          ),
           onChanged: (v) => setState(() => _cashPaid = double.tryParse(v)),
         ),
+        if (cashError) _fieldError('Uang yang diterima belum cukup'),
         const SizedBox(height: 12),
         if (_shortage > 0)
           _infoBox(
@@ -484,66 +520,28 @@ class _PaymentScreenState extends State<PaymentScreen> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.border),
       ),
-      child: Column(
-        children: [
-          const Text(
-            'Minta pelanggan scan QRIS',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      child: Material(
+        color: Colors.transparent,
+        child: CheckboxListTile(
+          value: _qrisReceived,
+          onChanged: (v) => setState(() => _qrisReceived = v ?? false),
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          activeColor: AppColors.primary,
+          title: const Text(
+            'Pembayaran sudah diterima',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 4),
-          Text(
+          subtitle: Text(
             'Nominal: ${formatIdr(_total)}',
-            style: const TextStyle(fontSize: 13, color: AppColors.subtle),
+            style: const TextStyle(fontSize: 11, color: AppColors.subtle),
           ),
-          const SizedBox(height: 14),
-          Container(
-            width: 220,
-            height: 220,
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Image.asset(
-              _qrisAsset,
-              fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const Center(
-                child: Icon(Icons.qr_code_2_rounded, size: 96, color: AppColors.border),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'QRIS statis: pelanggan input nominal sendiri.\n'
-            'Pastikan jumlah yang masuk sesuai total.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: AppColors.subtle),
-          ),
-          const SizedBox(height: 8),
-          const Divider(height: 1),
-          CheckboxListTile(
-            value: _qrisReceived,
-            onChanged: (v) => setState(() => _qrisReceived = v ?? false),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            activeColor: AppColors.primary,
-            title: const Text(
-              'Pembayaran sudah diterima',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            subtitle: const Text(
-              'Cek notifikasi / mutasi di HP kasir',
-              style: TextStyle(fontSize: 11, color: AppColors.subtle),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildBottomBar() {
-    final hint = _confirmHint;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
@@ -557,12 +555,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!_canConfirm && hint.isNotEmpty && !_processing) ...[
-              Text(hint, style: TextStyle(fontSize: 12, color: Colors.orange.shade800)),
-              const SizedBox(height: 10),
-            ],
             AppButton(
               label: 'Konfirmasi Pembayaran',
+              isLoading: _processing && ModalRoute.isCurrentOf(context) == true,
               prefixIcon: Icons.check_circle_outline_rounded,
               onPressed: _canConfirm ? _confirm : null,
             ),
@@ -579,20 +574,22 @@ class _PaymentScreenState extends State<PaymentScreen> {
     required String label,
     String? prefixText,
     Widget? prefixIcon,
+    bool hasError = false,
   }) {
     OutlineInputBorder border(Color c, [double w = 1]) => OutlineInputBorder(
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide(color: c, width: w),
     );
+    final idle = hasError ? Colors.red.shade400 : AppColors.border;
     return InputDecoration(
       labelText: label,
       prefixText: prefixText,
       prefixIcon: prefixIcon,
       filled: true,
       fillColor: AppColors.card,
-      border: border(AppColors.border),
-      enabledBorder: border(AppColors.border),
-      focusedBorder: border(AppColors.primary, 1.5),
+      border: border(idle),
+      enabledBorder: border(idle),
+      focusedBorder: border(hasError ? Colors.red.shade400 : AppColors.primary, 1.5),
     );
   }
 
@@ -630,70 +627,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: fg),
           ),
         ],
-      ),
-    );
-  }
-
-  Future<void> _showSuccess({
-    required String customer,
-    required PaymentMethod method,
-    required double change,
-  }) {
-    return showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        backgroundColor: AppColors.card,
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 76,
-              height: 76,
-              decoration: const BoxDecoration(color: Color(0xFFF0FDF4), shape: BoxShape.circle),
-              child: Icon(Icons.check_circle_rounded, color: Colors.green[600], size: 48),
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'Pembayaran Berhasil!',
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Pesanan $_orderNo'
-              '${customer.isNotEmpty ? ' • $customer' : ''}',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: AppColors.subtle),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              method == PaymentMethod.cash ? 'Tunai' : 'QRIS',
-              style: const TextStyle(fontSize: 12, color: AppColors.subtle),
-            ),
-            if (method == PaymentMethod.cash && change > 0) ...[
-              const SizedBox(height: 14),
-              Text('Kembalian', style: TextStyle(fontSize: 12, color: Colors.green[800])),
-              Text(
-                formatIdr(change),
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.green[900],
-                ),
-              ),
-            ],
-            const SizedBox(height: 24),
-            AppButton(
-              label: 'Selesai',
-              size: AppButtonSize.md,
-              onPressed: () {
-                Navigator.of(dialogCtx).pop();
-                Navigator.of(context).popUntil((r) => r.isFirst);
-              },
-            ),
-          ],
-        ),
       ),
     );
   }

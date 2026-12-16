@@ -8,6 +8,7 @@ import '../../services/promo_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
 import '../../widgets/product_item_card.dart';
+import '../payment/payment_screen.dart' show PaymentArgs;
 
 String _fmtDate(DateTime d) {
   const months = [
@@ -331,7 +332,16 @@ class _CartScreenState extends State<CartScreen> {
                 AppButton(
                   label: 'Lanjut ke Pembayaran',
                   prefixIcon: Icons.credit_card_rounded,
-                  onPressed: () => Navigator.pushNamed(context, '/payment'),
+                  onPressed: () => Navigator.pushNamed(
+                    context,
+                    '/payment',
+                    arguments: PaymentArgs(
+                      subtotal: _subtotal,
+                      discount: _discount,
+                      total: _total,
+                      promo: _selectedPromo,
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 20),
               ],
