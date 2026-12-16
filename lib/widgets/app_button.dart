@@ -75,16 +75,8 @@ class _ButtonTokens {
 
   // foreground / background / border
   static const _colors = {
-    AppButtonVariant.primary: (
-      fg: Colors.white,
-      bg: Color(0xFF1C1C1E),
-      border: Color(0xFF1C1C1E),
-    ),
-    AppButtonVariant.outline: (
-      fg: Color(0xFF1C1C1E),
-      bg: Colors.white,
-      border: Color(0xFFD1D1D6),
-    ),
+    AppButtonVariant.primary: (fg: Colors.white, bg: Color(0xFF1C1C1E), border: Color(0xFF1C1C1E)),
+    AppButtonVariant.outline: (fg: Color(0xFF1C1C1E), bg: Colors.white, border: Color(0xFFD1D1D6)),
     AppButtonVariant.ghost: (
       fg: Color(0xFF1C1C1E),
       bg: Colors.transparent,
@@ -109,11 +101,7 @@ class _ButtonTokens {
       bg: Color(0xFFE5E5EA),
       border: Color(0xFFE5E5EA),
     ),
-    AppButtonVariant.outline: (
-      fg: Color(0xFFAEAEB2),
-      bg: Colors.white,
-      border: Color(0xFFE5E5EA),
-    ),
+    AppButtonVariant.outline: (fg: Color(0xFFAEAEB2), bg: Colors.white, border: Color(0xFFE5E5EA)),
     AppButtonVariant.ghost: (
       fg: Color(0xFFAEAEB2),
       bg: Colors.transparent,
@@ -137,10 +125,7 @@ class _ButtonTokens {
   static double iconSize(AppButtonSize s) => _iconSizes[s]!;
   static double radius(AppButtonSize s) => _radii[s]!;
 
-  static ({Color fg, Color bg, Color border}) colors(
-    AppButtonVariant v,
-    bool disabled,
-  ) =>
+  static ({Color fg, Color bg, Color border}) colors(AppButtonVariant v, bool disabled) =>
       disabled ? _disabledColors[v]! : _colors[v]!;
 }
 
@@ -206,7 +191,8 @@ class AppButton extends StatelessWidget {
     final fs = _ButtonTokens.fontSize(size);
     final hp = _ButtonTokens.hPadding(size);
     final iconSz = _ButtonTokens.iconSize(size);
-    final hasBorder = variant == AppButtonVariant.outline ||
+    final hasBorder =
+        variant == AppButtonVariant.outline ||
         variant == AppButtonVariant.danger ||
         variant == AppButtonVariant.success;
 
@@ -228,13 +214,16 @@ class AppButton extends StatelessWidget {
           Icon(prefixIcon, size: iconSz, color: tokens.fg),
           const SizedBox(width: 8),
         ],
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: fs,
-            fontWeight: FontWeight.w600,
-            color: tokens.fg,
-            letterSpacing: 0.1,
+        Flexible(
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: fs,
+              fontWeight: FontWeight.w600,
+              color: tokens.fg,
+              letterSpacing: 0.1,
+            ),
           ),
         ),
         if (!isLoading && suffixIcon != null) ...[
@@ -246,33 +235,32 @@ class AppButton extends StatelessWidget {
 
     final button = AnimatedContainer(
       duration: const Duration(milliseconds: 150),
-      height: h,
+      constraints: BoxConstraints(minHeight: h),
       decoration: BoxDecoration(
         color: tokens.bg,
         borderRadius: BorderRadius.circular(r),
-        border: hasBorder
-            ? Border.all(color: tokens.border, width: 1.5)
-            : null,
+        border: hasBorder ? Border.all(color: tokens.border, width: 1.5) : null,
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: disabled ? null : onPressed,
           borderRadius: BorderRadius.circular(r),
-          splashColor: tokens.fg.withOpacity(0.08),
-          highlightColor: tokens.fg.withOpacity(0.04),
+          splashColor: tokens.fg.withValues(alpha: 0.08),
+          highlightColor: tokens.fg.withValues(alpha: 0.04),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: hp),
-            child: Center(child: content),
+            padding: EdgeInsets.symmetric(horizontal: hp, vertical: 4),
+            child: Center(widthFactor: 1, heightFactor: 1, child: content),
           ),
         ),
       ),
     );
 
-    if (isFullWidth) {
-      return SizedBox(width: double.infinity, child: button);
-    }
-    return button;
+    return Semantics(
+      button: true,
+      enabled: !disabled,
+      child: isFullWidth ? SizedBox(width: double.infinity, child: button) : button,
+    );
   }
 }
 
@@ -297,21 +285,24 @@ class AppIconButton extends StatelessWidget {
     required this.onPressed,
     this.variant = AppButtonVariant.primary,
     this.size = AppButtonSize.sm,
+    this.isLoading = false,
   });
 
   final IconData icon;
   final VoidCallback? onPressed;
   final AppButtonVariant variant;
   final AppButtonSize size;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
-    final disabled = onPressed == null;
+    final disabled = onPressed == null || isLoading;
     final tokens = _ButtonTokens.colors(variant, disabled);
     final dimension = _ButtonTokens.height(size);
     final r = _ButtonTokens.radius(size);
     final iconSz = _ButtonTokens.iconSize(size);
-    final hasBorder = variant == AppButtonVariant.outline ||
+    final hasBorder =
+        variant == AppButtonVariant.outline ||
         variant == AppButtonVariant.danger ||
         variant == AppButtonVariant.success;
 
@@ -329,10 +320,15 @@ class AppIconButton extends StatelessWidget {
         child: InkWell(
           onTap: disabled ? null : onPressed,
           borderRadius: BorderRadius.circular(r),
-          splashColor: tokens.fg.withOpacity(0.08),
-          highlightColor: tokens.fg.withOpacity(0.04),
+          splashColor: tokens.fg.withValues(alpha: 0.08),
+          highlightColor: tokens.fg.withValues(alpha: 0.04),
           child: Center(
-            child: Icon(icon, size: iconSz, color: tokens.fg),
+            child: isLoading
+                ? SizedBox.square(
+                    dimension: iconSz,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: tokens.fg),
+                  )
+                : Icon(icon, size: iconSz, color: tokens.fg),
           ),
         ),
       ),

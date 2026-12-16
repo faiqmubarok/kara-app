@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../theme/app_theme.dart';
 
 // ─── Size tokens ──────────────────────────────────────────────────────────────
@@ -98,9 +99,14 @@ class AppTextField extends StatelessWidget {
     this.inputFormatters,
     this.maxLines = 1,
     this.onChanged,
+    this.onTap,
+    this.textCapitalization = TextCapitalization.none,
     this.onSubmitted,
     this.focusNode,
     this.autofocus = false,
+    this.autofillHints,
+    this.autocorrect = true,
+    this.enableSuggestions = true,
     this.readOnly = false,
   });
 
@@ -124,9 +130,14 @@ class AppTextField extends StatelessWidget {
   final List<TextInputFormatter>? inputFormatters;
   final int maxLines;
   final ValueChanged<String>? onChanged;
+  final VoidCallback? onTap;
+  final TextCapitalization textCapitalization;
   final ValueChanged<String>? onSubmitted;
   final FocusNode? focusNode;
   final bool autofocus;
+  final Iterable<String>? autofillHints;
+  final bool autocorrect;
+  final bool enableSuggestions;
   final bool readOnly;
 
   @override
@@ -161,6 +172,9 @@ class AppTextField extends StatelessWidget {
           controller: controller,
           focusNode: focusNode,
           autofocus: autofocus,
+          autofillHints: autofillHints,
+          autocorrect: autocorrect,
+          enableSuggestions: enableSuggestions,
           obscureText: obscureText,
           keyboardType: keyboardType,
           textInputAction: textInputAction,
@@ -168,12 +182,10 @@ class AppTextField extends StatelessWidget {
           maxLines: obscureText ? 1 : maxLines,
           readOnly: readOnly,
           onChanged: onChanged,
+          onTap: onTap,
+          textCapitalization: textCapitalization,
           onSubmitted: onSubmitted,
-          style: TextStyle(
-            color: AppColors.primary,
-            fontSize: fs,
-            fontWeight: FontWeight.w400,
-          ),
+          style: TextStyle(color: AppColors.primary, fontSize: fs, fontWeight: FontWeight.w400),
           decoration: InputDecoration(
             hintText: hint,
             hintStyle: TextStyle(
@@ -182,28 +194,25 @@ class AppTextField extends StatelessWidget {
               fontWeight: FontWeight.w400,
             ),
             prefixText: prefixText,
-            prefixStyle: TextStyle(
-              color: AppColors.onBackground,
-              fontSize: fs,
-            ),
+            prefixStyle: TextStyle(color: AppColors.onBackground, fontSize: fs),
             prefixIcon: prefixIcon != null
                 ? Padding(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: size == AppTextFieldSize.md ? 14 : 10),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: size == AppTextFieldSize.md ? 14 : 10,
+                    ),
                     child: prefixIcon,
                   )
                 : null,
-            prefixIconConstraints:
-                const BoxConstraints(minWidth: 0, minHeight: 0),
+            prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
             suffixIcon: suffixIcon != null
                 ? Padding(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: size == AppTextFieldSize.md ? 14 : 10),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: size == AppTextFieldSize.md ? 14 : 10,
+                    ),
                     child: suffixIcon,
                   )
                 : null,
-            suffixIconConstraints:
-                const BoxConstraints(minWidth: 0, minHeight: 0),
+            suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
             contentPadding: cp,
             filled: true,
             fillColor: AppColors.card,
@@ -217,8 +226,7 @@ class AppTextField extends StatelessWidget {
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(r),
-              borderSide:
-                  const BorderSide(color: AppColors.primary, width: 1.5),
+              borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
             ),
           ),
         ),

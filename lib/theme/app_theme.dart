@@ -14,6 +14,10 @@ class AppColors {
   static const Color border = Color(0xFFD1D1D6);
   static const Color error = Color(0xFF3A3A3C);
   static const Color inputFill = Color(0xFFFFFFFF);
+  static const success = Color(0xFF16A34A);
+  static const successSoft = Color(0xFFF0FDF4);
+  static const danger = Color(0xFFDC2626);
+  static const dangerSoft = Color(0xFFFEF2F2);
 }
 
 class AppTheme {
@@ -53,15 +57,9 @@ class AppTheme {
           backgroundColor: AppColors.primary,
           foregroundColor: AppColors.onPrimary,
           minimumSize: const Size(double.infinity, 52),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           elevation: 0,
-          textStyle: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.2,
-          ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0.2),
         ),
       ),
 
@@ -69,10 +67,7 @@ class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: AppColors.primary,
-          textStyle: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-          ),
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
       ),
 
@@ -80,10 +75,7 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: AppColors.inputFill,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 16,
-        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
@@ -94,43 +86,28 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(
-            color: AppColors.primary,
-            width: 1.5,
-          ),
+          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(
-            color: Color(0xFF8E8E93),
-            width: 1,
-          ),
+          borderSide: const BorderSide(color: Color(0xFF8E8E93), width: 1),
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(
-            color: AppColors.primary,
-            width: 1.5,
-          ),
+          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
         ),
         hintStyle: const TextStyle(
           color: AppColors.subtle,
           fontSize: 15,
           fontWeight: FontWeight.w400,
         ),
-        labelStyle: const TextStyle(
-          color: AppColors.subtle,
-          fontSize: 15,
-        ),
+        labelStyle: const TextStyle(color: AppColors.subtle, fontSize: 15),
         floatingLabelStyle: const TextStyle(
           color: AppColors.primary,
           fontSize: 13,
           fontWeight: FontWeight.w500,
         ),
-        errorStyle: const TextStyle(
-          color: AppColors.primaryLight,
-          fontSize: 12,
-        ),
+        errorStyle: const TextStyle(color: AppColors.primaryLight, fontSize: 12),
         prefixIconColor: AppColors.subtle,
         suffixIconColor: AppColors.subtle,
       ),
