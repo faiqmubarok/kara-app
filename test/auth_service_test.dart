@@ -23,6 +23,7 @@ void main() {
   final requests = <http.Request>[];
   var profileUsername = 'staff_01';
   var loginStatus = 200;
+  var offline = false;
 
   setUpAll(() async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -41,6 +42,7 @@ void main() {
       ),
       httpClient: MockClient((request) async {
         requests.add(request);
+        if (offline) throw http.ClientException('Tidak tersambung');
         http.Response json(Object body, [int status = 200]) => http.Response(
           jsonEncode(body),
           status,
@@ -77,6 +79,7 @@ void main() {
   setUp(() {
     requests.clear();
     loginStatus = 200;
+    offline = false;
     profileUsername = 'staff_01';
   });
 
@@ -108,6 +111,18 @@ void main() {
   });
 
   if (usernameLogin) {
+    test('Koneksi putus dibedakan dari kredensial salah dan pemulihan bisa diulang', () async {
+      offline = true;
+      await expectLater(signIn(), throwsA(LoginFailure.network));
+      offline = false;
+      final user = await signIn();
+      offline = true;
+      await expectLater(AuthService.restoreSession(), throwsA(LoginFailure.unavailable));
+      offline = false;
+      expect((await AuthService.restoreSession())?.id, user.id);
+      await AuthService.signOut();
+    });
+
     test('Respons gagal tetap generik dan tidak mencoba login email', () async {
       for (final status in [401, 429, 503]) {
         loginStatus = status;

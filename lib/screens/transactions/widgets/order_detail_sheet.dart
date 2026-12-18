@@ -5,6 +5,7 @@ import '../../../models/order.dart';
 import '../../../services/order_service.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ui_extensions.dart';
+import '../../../widgets/app_badge.dart';
 import '../../../widgets/app_button.dart';
 import '../../../widgets/app_sheet_frame.dart';
 import '../../../widgets/product_item_card.dart' show formatIdr;
@@ -12,25 +13,15 @@ import 'report_section_card.dart';
 
 class OrderDetailSheet extends StatelessWidget {
   final Order order;
-  final VoidCallback onRefresh;
+  final VoidCallback? onRefresh;
 
-  const OrderDetailSheet({super.key, required this.order, required this.onRefresh});
+  const OrderDetailSheet({super.key, required this.order, this.onRefresh});
 
   @override
   Widget build(BuildContext context) {
     return AppSheetFrame(
       title: order.orderNumber,
-      subtitle: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: order.status.bgColor,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          order.status.label,
-          style: TextStyle(color: order.status.color, fontSize: 11, fontWeight: FontWeight.w600),
-        ),
-      ),
+      subtitle: OrderStatusBadge(order.status),
       body: ReportSectionCard(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -76,6 +67,7 @@ class OrderDetailSheet extends StatelessWidget {
             const Divider(height: 24),
             ReportInfoRow('Dibuat', formatDateTimeWib(order.createdAt)),
             if (order.cashierName != null) ReportInfoRow('Kasir', order.cashierName!),
+            if (order.notes?.isNotEmpty == true) ReportInfoRow('Catatan', order.notes!),
             if (order.completedAt != null)
               ReportInfoRow('Selesai', formatDateTimeWib(order.completedAt!)),
             if (order.cancelledAt != null)
@@ -83,7 +75,7 @@ class OrderDetailSheet extends StatelessWidget {
           ],
         ),
       ),
-      footer: order.status != OrderStatus.processing
+      footer: onRefresh == null || order.status != OrderStatus.processing
           ? null
           : Row(
               children: [
@@ -117,12 +109,12 @@ class OrderDetailSheet extends StatelessWidget {
     try {
       await action(order.id);
       if (context.mounted) Navigator.pop(context);
-      onRefresh();
-    } catch (e) {
+      onRefresh?.call();
+    } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Gagal memperbarui pesanan: $e'),
+        const SnackBar(
+          content: Text('Gagal memperbarui pesanan. Muat ulang dan coba lagi.'),
           behavior: SnackBarBehavior.floating,
         ),
       );

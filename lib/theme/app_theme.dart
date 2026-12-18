@@ -18,6 +18,10 @@ class AppColors {
   static const successSoft = Color(0xFFF0FDF4);
   static const danger = Color(0xFFDC2626);
   static const dangerSoft = Color(0xFFFEF2F2);
+  static const dangerText = Color(0xFFB91C1C);
+  static const successText = Color(0xFF166534);
+  static const warningText = Color(0xFF92400E);
+  static const warningSoft = Color(0xFFFFFBEB);
 }
 
 class AppTheme {

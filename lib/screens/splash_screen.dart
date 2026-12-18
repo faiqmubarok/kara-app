@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/auth_service.dart';
+import '../models/app_user.dart';
 import '../providers/session_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/kara_logo.dart';
@@ -21,6 +22,7 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
   late final AnimationController _logoController;
   late final Timer _navigationTimer;
+  bool _restoreFailed = false;
 
   @override
   void initState() {
@@ -39,7 +41,14 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 
   Future<void> _navigateToLogin() async {
     // Coba restore session yang tersimpan di device.
-    final user = await AuthService.restoreSession();
+    if (_restoreFailed) setState(() => _restoreFailed = false);
+    final AppUser? user;
+    try {
+      user = await AuthService.restoreSession();
+    } on LoginFailure {
+      if (mounted) setState(() => _restoreFailed = true);
+      return;
+    }
 
     if (!mounted) return;
 
@@ -76,6 +85,28 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
+    if (_restoreFailed) {
+      return Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  const Text('Profil belum bisa dimuat. Periksa koneksi internet.'),
+                  const SizedBox(height: 16),
+                  ElevatedButton(onPressed: _navigateToLogin, child: const Text('Coba Lagi')),
+                  TextButton(
+                    onPressed: () => Navigator.pushReplacementNamed(context, '/login'),
+                    child: const Text('Masuk ulang'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final reveal = _logoController.drive(CurveTween(curve: Curves.easeOutCubic));
     return Scaffold(
       backgroundColor: AppColors.primary,

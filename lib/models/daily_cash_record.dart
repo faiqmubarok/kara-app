@@ -1,5 +1,6 @@
 /// Model untuk 1 baris di tabel `daily_cash_records`.
 class DailyCashRecord {
+  static const defaultFloat = 100000.0;
   final String id;
   final DateTime businessDate;
 
@@ -45,7 +46,7 @@ class DailyCashRecord {
             (j['closing_cash_expected'] as num?)?.toDouble(),
         cashVariance: (j['cash_variance'] as num?)?.toDouble(),
         cashDeposited: (j['cash_deposited'] as num?)?.toDouble(),
-        floatCash: (j['float_cash'] as num?)?.toDouble() ?? 200000,
+        floatCash: (j['float_cash'] as num?)?.toDouble() ?? defaultFloat,
         isFinalized: j['is_finalized'] as bool? ?? false,
         finalizedAt: j['finalized_at'] != null
             ? DateTime.parse(j['finalized_at'] as String)

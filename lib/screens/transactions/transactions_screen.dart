@@ -240,7 +240,7 @@ class _TimelineTabState extends State<_TimelineTab> {
                 exporting: _exporting,
                 exportLabel: 'Ekspor Excel • ${monthLabel(_year, _month)}',
                 onExport: _export,
-                filter: _MonthDropdown(
+                filter: MonthDropdown(
                   year: _year,
                   month: _month,
                   months: _availableMonths,
@@ -359,64 +359,6 @@ class _DateSection extends StatelessWidget {
 
         const SizedBox(height: 8),
       ],
-    );
-  }
-}
-
-// =============================================================================
-// MONTH DROPDOWN
-// =============================================================================
-
-class _MonthDropdown extends StatelessWidget {
-  final int year;
-  final int month;
-  final List<(int, int)> months;
-  final void Function(int year, int month) onChanged;
-
-  const _MonthDropdown({
-    required this.year,
-    required this.month,
-    required this.months,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final effectiveMonths = months.isEmpty ? [(year, month)] : months;
-
-    return TransactionDateField(
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<(int, int)>(
-          borderRadius: BorderRadius.circular(14),
-          dropdownColor: AppColors.card,
-          itemHeight: null,
-          value: effectiveMonths.firstWhere(
-            (m) => m.$1 == year && m.$2 == month,
-            orElse: () => effectiveMonths.first,
-          ),
-          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: AppColors.subtle),
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.onBackground),
-          isExpanded: true,
-          items: effectiveMonths
-              .map(
-                (m) => DropdownMenuItem(
-                  value: m,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(monthLabel(m.$1, m.$2)),
-                    ),
-                  ),
-                ),
-              )
-              .toList(),
-          onChanged: (v) {
-            if (v != null) onChanged(v.$1, v.$2);
-          },
-        ),
-      ),
     );
   }
 }

@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:typed_data';
+import 'package:http/http.dart' show ClientException;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/app_user.dart';
 
-enum LoginFailure implements Exception { invalidCredentials, rateLimited, unavailable }
+enum LoginFailure implements Exception { invalidCredentials, rateLimited, unavailable, network }
 
 /// Semua operasi auth dan session lewat sini.
 class AuthService {
@@ -31,6 +33,12 @@ class AuthService {
       response = useUsername
           ? await _signInWithUsername(normalized, password)
           : await _sb.auth.signInWithPassword(email: normalized, password: password);
+    } on ClientException {
+      throw LoginFailure.network;
+    } on TimeoutException {
+      throw LoginFailure.network;
+    } on AuthRetryableFetchException {
+      throw LoginFailure.network;
     } on AuthException catch (e) {
       if (e.statusCode == '429') throw LoginFailure.rateLimited;
       if (!useUsername && ['400', '401', '403', '422'].contains(e.statusCode)) {
@@ -61,6 +69,8 @@ class AuthService {
         'login-username',
         body: {'username': username, 'password': password},
       ).timeout(const Duration(seconds: 15));
+    } on FunctionsFetchException {
+      throw LoginFailure.network;
     } on FunctionException catch (e) {
       if (e.status == 429) throw LoginFailure.rateLimited;
       if (e.details case {'code': 'invalid_credentials'} when e.status == 401) {
@@ -91,7 +101,8 @@ class AuthService {
       final u = session.user;
       return await _fetchProfile(u.id, u.email ?? '', u.userMetadata);
     } catch (_) {
-      return null;
+      if (currentSession == null) return null;
+      throw LoginFailure.unavailable;
     }
   }
 
@@ -170,11 +181,19 @@ class AuthService {
     String email,
     Map<String, dynamic>? meta,
   ) async {
-    final data = await _sb
-        .from('profiles')
-        .select(useUsername ? 'id, role, username' : 'id, role')
-        .eq('id', userId)
-        .single();
+    final Map<String, dynamic> data;
+    try {
+      data = await _sb
+          .from('profiles')
+          .select(useUsername ? 'id, role, username' : 'id, role')
+          .eq('id', userId)
+          .single()
+          .timeout(const Duration(seconds: 15));
+    } on ClientException {
+      throw LoginFailure.network;
+    } on TimeoutException {
+      throw LoginFailure.network;
+    }
 
     return AppUser.fromJson({
       ...data,

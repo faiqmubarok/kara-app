@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../helpers/date_helper.dart';
-import '../../../models/daily_cash_record.dart';
+import '../../../models/cashier_daily_summary.dart';
 import '../../../models/order.dart';
 import '../../../models/transaction.dart';
 import '../../../services/daily_cash_service.dart';
@@ -15,19 +15,12 @@ import 'report_section_card.dart';
 import 'tutup_kas_sheet.dart';
 
 /// Data agregat untuk 1 hari bisnis. Dipakai oleh DailyReportModal.
-/// (Logika hitungan tidak diubah — hanya tampilan & istilah.)
 class DailyReportData {
   final List<Order> orders;
   final List<AppTransaction> transactions;
-  final double openingCash;
-  final DailyCashRecord? cashRecord;
+  final CashierDailySummary drawer;
 
-  DailyReportData({
-    required this.orders,
-    required this.transactions,
-    this.openingCash = 0,
-    this.cashRecord,
-  });
+  DailyReportData({required this.orders, required this.transactions, required this.drawer});
 
   // ── RINGKASAN ──────────────────────────────────────────────────────────────
 
@@ -36,12 +29,11 @@ class DailyReportData {
 
   List<AppTransaction> get activeTransactions => transactions.where((t) => t.isActive).toList();
 
-  double get revenue => completedOrders.fold(0, (s, o) => s + o.total);
+  double get revenue => drawer.total;
 
-  int get transactionCount => completedOrders.length;
+  int get transactionCount => drawer.completed;
 
-  int get itemsSold =>
-      completedOrders.fold(0, (s, o) => s + o.items.fold(0, (si, i) => si + i.quantity));
+  int get itemsSold => drawer.itemsSold;
 
   double get totalCost => completedOrders.fold(0, (s, o) => s + o.totalCost);
 
@@ -55,25 +47,11 @@ class DailyReportData {
 
   // ── REKONSILIASI KAS ───────────────────────────────────────────────────────
 
-  double get salesCash => completedOrders
-      .where((o) => o.paymentMethod == PaymentMethodType.cash)
-      .fold(0, (s, o) => s + o.total);
-
-  double get incomeCash => activeTransactions
-      .where((t) => t.type == TransactionType.income && t.paymentMethod == PaymentMethodTx.cash)
-      .fold(0, (s, t) => s + t.amount);
-
-  double get expenseCash => activeTransactions
-      .where((t) => t.type == TransactionType.expense && t.paymentMethod == PaymentMethodTx.cash)
-      .fold(0, (s, t) => s + t.amount);
-
-  double get closingCashExpected => openingCash + salesCash + incomeCash - expenseCash;
+  double get salesCash => drawer.cash;
 
   // ── SALDO QRIS ─────────────────────────────────────────────────────────────
 
-  double get salesQris => completedOrders
-      .where((o) => o.paymentMethod == PaymentMethodType.qris)
-      .fold(0, (s, o) => s + o.total);
+  double get salesQris => drawer.qris;
 
   double get incomeQris => activeTransactions
       .where((t) => t.type == TransactionType.income && t.paymentMethod == PaymentMethodTx.qris)
@@ -145,31 +123,38 @@ class _DailyReportModalState extends State<DailyReportModal> {
   Future<void> _load() async {
     if (_data == null && !_loading) setState(() => _loading = true);
     try {
-      final results = await Future.wait([
+      final (orders, transactions, drawer) = await (
         OrderService.fetchByBusinessDate(widget.businessDate),
         TransactionService.fetchByBusinessDate(widget.businessDate),
-        DailyCashService.fetchByDate(widget.businessDate),
-      ]);
+        DailyCashService.summary(widget.businessDate),
+      ).wait;
+      // Hindari memadukan omzet terbaru dan HPP lama jika pesanan baru saja selesai.
+      final completed = orders.where((o) => o.status == OrderStatus.completed);
+      if (completed.length != drawer.completed) {
+        throw StateError('Pesanan berubah saat memuat laporan');
+      }
       if (!mounted) return;
-      final cashRecord = results[2] as DailyCashRecord?;
       setState(() {
         _data = DailyReportData(
-          orders: results[0] as List<Order>,
-          transactions: results[1] as List<AppTransaction>,
-          openingCash: cashRecord?.openingCash ?? 0,
-          cashRecord: cashRecord,
+          orders: orders,
+          transactions: transactions,
+          drawer: drawer,
         );
         _loading = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted) return;
+      setState(() {
+        _data = null;
+        _loading = false;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final data = _data;
-    final finalized = data?.cashRecord?.isFinalized == true;
+    final finalized = data?.drawer.isFinalized == true;
     final today = DateUtils.isSameDay(widget.businessDate, todayBusinessDate());
     return DraggableScrollableSheet(
       expand: false,
@@ -285,15 +270,7 @@ class _DailyReportModalState extends State<DailyReportModal> {
     if (d == null) return;
     AppSheetFrame.show<void>(
       context,
-      (_) => TutupKasSheet(
-        businessDate: widget.businessDate,
-        closingCashExpected: d.closingCashExpected,
-        openingCash: d.openingCash,
-        salesCash: d.salesCash,
-        incomeCash: d.incomeCash,
-        expenseCash: d.expenseCash,
-        onFinalized: _load,
-      ),
+      (_) => TutupKasSheet(businessDate: widget.businessDate, onFinalized: _load),
     );
   }
 }
@@ -413,11 +390,7 @@ class _CashDetails extends StatelessWidget {
     return CashSummaryCard(
       title: 'Rekonsiliasi Kas',
       subtitle: 'Cocokkan dengan uang tunai di laci.',
-      openingCash: data.openingCash,
-      salesCash: data.salesCash,
-      incomeCash: data.incomeCash,
-      expenseCash: data.expenseCash,
-      closingCashExpected: data.closingCashExpected,
+      summary: data.drawer,
     );
   }
 }

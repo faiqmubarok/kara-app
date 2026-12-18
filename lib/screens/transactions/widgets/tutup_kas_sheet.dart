@@ -3,8 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../../../helpers/date_helper.dart';
 import '../../../helpers/thousand_separator_formatter.dart';
+import '../../../models/cashier_daily_summary.dart';
 import '../../../models/daily_cash_record.dart';
-import '../../../providers/session_provider.dart';
 import '../../../services/daily_cash_service.dart';
 import '../../../theme/app_theme.dart';
 import '../../../widgets/app_button.dart';
@@ -13,27 +13,11 @@ import '../../../widgets/app_text_field.dart';
 import 'report_section_card.dart';
 
 /// Bottom sheet untuk tutup kas harian.
-/// Menerima [closingCashExpected] yang sudah dihitung dari DailyReportData
-/// sehingga sheet ini hanya fokus pada input aktual + finalisasi.
 class TutupKasSheet extends StatefulWidget {
   final DateTime businessDate;
-  final double closingCashExpected;
-  final double openingCash;
-  final double salesCash;
-  final double incomeCash;
-  final double expenseCash;
   final VoidCallback onFinalized;
 
-  const TutupKasSheet({
-    super.key,
-    required this.businessDate,
-    required this.closingCashExpected,
-    required this.openingCash,
-    required this.salesCash,
-    required this.incomeCash,
-    required this.expenseCash,
-    required this.onFinalized,
-  });
+  const TutupKasSheet({super.key, required this.businessDate, required this.onFinalized});
 
   @override
   State<TutupKasSheet> createState() => _TutupKasSheetState();
@@ -45,13 +29,14 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
   final _notesCtrl = TextEditingController();
 
   DailyCashRecord? _record;
+  CashierDailySummary? _summary;
   bool _loading = true;
   bool _saving = false;
   String? _error;
 
   double get _actual => double.tryParse(_actualCtrl.text.replaceAll('.', '')) ?? 0;
-  double get _floatCash => double.tryParse(_floatCtrl.text.replaceAll('.', '')) ?? 200000;
-  double get _variance => _actual - widget.closingCashExpected;
+  double get _floatCash => double.tryParse(_floatCtrl.text.replaceAll('.', '')) ?? 0;
+  double get _variance => _actual - _summary!.expectedCash;
   double get _deposited => _actual - _floatCash;
 
   @override
@@ -71,19 +56,20 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
   Future<void> _loadRecord() async {
     if (!_loading) setState(() => _loading = true);
     try {
-      final r = await DailyCashService.getOrCreate(widget.businessDate);
+      final summary = await DailyCashService.summary(widget.businessDate);
+      final r = await DailyCashService.fetchByDate(widget.businessDate);
       if (!mounted) return;
       setState(() {
         _record = r;
-        // Pre-fill dari data tersimpan kalau ada
-        if (r.closingCashActual != null) {
-          _actualCtrl.text = _fmt(r.closingCashActual!);
-        } else {
-          // Default ke expected
-          _actualCtrl.text = _fmt(widget.closingCashExpected);
+        _summary = summary;
+        if (r?.closingCashActual != null) {
+          _actualCtrl.text = _fmt(r!.closingCashActual!);
         }
-        _floatCtrl.text = _fmt(r.floatCash);
-        _notesCtrl.text = r.notes ?? '';
+        // Draf lama otomatis dibuat dengan default lama saat membuka laporan.
+        _floatCtrl.text = _fmt(
+          r?.closingCashActual != null ? r!.floatCash : DailyCashRecord.defaultFloat,
+        );
+        _notesCtrl.text = r?.notes ?? '';
         _loading = false;
       });
     } catch (_) {
@@ -92,17 +78,16 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
   }
 
   Future<void> _finalize() async {
-    if (_record == null) return;
-    if (_record!.isFinalized) {
-      _showError('Data ini sudah difinalisasi sebelumnya.');
-      return;
-    }
-    if (_actual <= 0) {
+    final summary = _summary;
+    if (_saving || summary == null || summary.isFinalized || _record?.isFinalized == true) return;
+    if (_actualCtrl.text.isEmpty || !_actual.isFinite) {
       _showError('Kas fisik aktual harus diisi.');
       return;
     }
-
-    final userId = SessionScope.of(context).user?.id ?? 'unknown';
+    if (_floatCtrl.text.isEmpty || !_floatCash.isFinite) {
+      _showError('Isi kas kembalian untuk besok.');
+      return;
+    }
 
     final confirmed = await _showConfirmDialog();
     if (!confirmed || !mounted) return;
@@ -113,10 +98,8 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
     });
     try {
       await DailyCashService.finalize(
-        id: _record!.id,
-        finalizedBy: userId,
+        summary: summary,
         closingCashActual: _actual,
-        closingCashExpected: widget.closingCashExpected,
         floatCash: _floatCash,
         notes: _notesCtrl.text.trim(),
       );
@@ -129,8 +112,12 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
           behavior: SnackBarBehavior.floating,
         ),
       );
-    } catch (e) {
-      _showError('Gagal finalisasi: $e');
+    } catch (_) {
+      if (mounted) {
+        _showError(
+          'Finalisasi belum terkonfirmasi. Buka kembali laporan untuk memeriksa data terbaru.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -158,13 +145,15 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Data ${formatBusinessDate(widget.businessDate)} tidak dapat diubah lagi setelah finalisasi.',
+              'Setelah finalisasi, kas dan pesanan ${formatBusinessDate(widget.businessDate)} dikunci.'
+              '${_summary!.isToday ? ' Pesanan baru bisa dibuat mulai pukul 06.00 WIB besok.' : ''}',
               style: const TextStyle(fontSize: 14, color: AppColors.primaryLight),
             ),
             const SizedBox(height: 12),
             ReportInfoRow('Kas fisik aktual', reportIdr(_actual)),
             _VarianceRow(value: _variance),
-            ReportInfoRow('Disetor ke owner', reportIdr(_deposited), highlight: true),
+            ReportInfoRow('Kas kembalian besok', reportIdr(_floatCash)),
+            ReportInfoRow('Setoran bersih', reportIdr(_deposited), highlight: true),
           ],
         ),
         actions: [
@@ -182,6 +171,7 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
   @override
   Widget build(BuildContext context) {
     final record = _record;
+    final summary = _summary;
     final finalized = record?.isFinalized == true;
     return AppSheetFrame(
       title: finalized ? 'Hasil Tutup Kas' : 'Tutup Kas',
@@ -191,13 +181,13 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
       ),
       body: _loading
           ? const ReportLoadState('Memuat data kas…')
-          : record == null
+          : summary == null
           ? ReportLoadState('Gagal memuat data kas', onRetry: _loadRecord)
-          : finalized
+          : record != null && finalized
           ? _FinalizedView(record: record)
-          : _buildForm(),
+          : _buildForm(summary),
       errorText: _error,
-      footer: record == null
+      footer: summary == null
           ? null
           : finalized
           ? AppButton(
@@ -210,27 +200,25 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
               label: 'Finalisasi Tutup Kas',
               prefixIcon: Icons.lock_rounded,
               isLoading: _saving,
-              onPressed: _finalize,
+              onPressed: summary.processing == 0 ? _finalize : null,
             ),
     );
   }
 
-  Widget _buildForm() {
-    final formatters = [FilteringTextInputFormatter.digitsOnly, const ThousandSeparatorFormatter()];
+  Widget _buildForm(CashierDailySummary summary) {
+    final formatters = [
+      FilteringTextInputFormatter.digitsOnly,
+      LengthLimitingTextInputFormatter(15),
+      const ThousandSeparatorFormatter(),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CashSummaryCard(
-          title: 'Rekapitulasi Sistem',
-          openingCash: widget.openingCash,
-          salesCash: widget.salesCash,
-          incomeCash: widget.incomeCash,
-          expenseCash: widget.expenseCash,
-          closingCashExpected: widget.closingCashExpected,
-        ),
+        CashSummaryCard(title: 'Rekapitulasi Sistem', summary: summary),
         const SizedBox(height: 16),
         AppTextField(
           label: 'Kas Fisik Aktual *',
+          readOnly: _saving,
           controller: _actualCtrl,
           prefixText: 'Rp ',
           keyboardType: TextInputType.number,
@@ -241,25 +229,31 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
         const SizedBox(height: 16),
         AppTextField(
           label: 'Kas Kembalian Besok',
+          readOnly: _saving,
           controller: _floatCtrl,
           prefixText: 'Rp ',
           keyboardType: TextInputType.number,
           inputFormatters: formatters,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(() => _error = null),
         ),
         const SizedBox(height: 16),
-        ReportSectionCard(
-          child: Column(
-            children: [
-              _VarianceRow(value: _variance),
-              const Divider(height: 20),
-              ReportInfoRow('Disetor ke owner', reportIdr(_deposited), highlight: true),
-            ],
+        if (_actualCtrl.text.isNotEmpty)
+          ReportSectionCard(
+            child: Column(
+              children: [
+                _VarianceRow(value: _variance),
+                if (_floatCtrl.text.isNotEmpty) ...[
+                  const Divider(height: 20),
+                  ReportInfoRow('Setoran bersih', reportIdr(_deposited), highlight: true),
+                  if (_deposited < 0) Text('Tambahan dari owner: ${reportIdr(-_deposited)}'),
+                ],
+              ],
+            ),
           ),
-        ),
         const SizedBox(height: 16),
         AppTextField(
           label: 'Catatan (opsional)',
+          readOnly: _saving,
           controller: _notesCtrl,
           maxLines: 2,
           textCapitalization: TextCapitalization.sentences,
@@ -272,22 +266,9 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
 class CashSummaryCard extends StatelessWidget {
   final String title;
   final String? subtitle;
-  final double openingCash;
-  final double salesCash;
-  final double incomeCash;
-  final double expenseCash;
-  final double closingCashExpected;
+  final CashierDailySummary summary;
 
-  const CashSummaryCard({
-    super.key,
-    required this.title,
-    this.subtitle,
-    required this.openingCash,
-    required this.salesCash,
-    required this.incomeCash,
-    required this.expenseCash,
-    required this.closingCashExpected,
-  });
+  const CashSummaryCard({super.key, required this.title, this.subtitle, required this.summary});
 
   @override
   Widget build(BuildContext context) {
@@ -297,12 +278,19 @@ class CashSummaryCard extends StatelessWidget {
       subtitle: subtitle,
       child: Column(
         children: [
-          ReportInfoRow('Kas awal', reportIdr(openingCash)),
-          ReportInfoRow('Penjualan tunai', '+${reportIdr(salesCash)}'),
-          ReportInfoRow('Pemasukan lain tunai', '+${reportIdr(incomeCash)}'),
-          ReportInfoRow('Pengeluaran tunai', '-${reportIdr(expenseCash)}'),
+          ReportInfoRow('Kas awal', reportIdr(summary.openingCash)),
+          ReportInfoRow('Penjualan tunai', '+${reportIdr(summary.cash)}'),
           const Divider(height: 20),
-          ReportInfoRow('Kas akhir (sistem)', reportIdr(closingCashExpected), highlight: true),
+          ReportInfoRow('Kas seharusnya', reportIdr(summary.expectedCash), highlight: true),
+          if (summary.isFinalized &&
+              (summary.openingCash + summary.cash - summary.expectedCash).abs() > 0.005)
+            const Text(
+              'Kas seharusnya mengikuti hasil finalisasi lama, yang bisa mencakup transaksi owner.',
+            ),
+          if (summary.previousUnclosed)
+            const Text('Ada hari sebelumnya yang belum ditutup. Periksa kembali kas awal.'),
+          if (summary.processing > 0)
+            Text('${summary.processing} pesanan masih diproses. Selesaikan sebelum tutup kas.'),
         ],
       ),
     );
@@ -340,7 +328,7 @@ class _FinalizedView extends StatelessWidget {
           const Divider(height: 20),
           _VarianceRow(value: record.cashVariance ?? 0),
           ReportInfoRow('Kas kembalian besok', reportIdr(record.floatCash)),
-          ReportInfoRow('Disetor ke owner', reportIdr(record.cashDeposited ?? 0), highlight: true),
+          ReportInfoRow('Setoran bersih', reportIdr(record.cashDeposited ?? 0), highlight: true),
           if (record.notes?.isNotEmpty == true) ...[
             const Divider(height: 20),
             const Text('Catatan', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),

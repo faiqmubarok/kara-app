@@ -94,6 +94,7 @@ class AddOn {
 
 class Product {
   final String id;
+  final DateTime? createdAt;
   String name;
   String description;
   double price;       // harga jual
@@ -112,6 +113,7 @@ class Product {
 
   Product({
     required this.id,
+    this.createdAt,
     required this.name,
     required this.description,
     required this.price,
@@ -128,6 +130,7 @@ class Product {
 
   factory Product.fromJson(Map<String, dynamic> j) => Product(
         id: j['id'] as String,
+        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '')?.toUtc(),
         name: j['name'] as String,
         description: j['description'] as String,
         price: (j['price'] as num).toDouble(),
@@ -147,6 +150,7 @@ class Product {
         'id': id,
         'name': name,
         'description': description,
+        'createdAt': createdAt?.toUtc().toIso8601String(),
         'price': price,
         'costPrice': costPrice,
         'imageUrl': imageUrl,

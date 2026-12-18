@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/product.dart';
+import 'product_badge_service.dart';
 
 /// CRUD produk via Supabase.
 ///
@@ -24,7 +25,7 @@ class ProductService {
   static final _sb = Supabase.instance.client;
 
   static const _select =
-      'id, name, description, price, cost_price, image_url, category_id, variant_groups, add_ons, deleted_at';
+      'id, name, description, price, cost_price, image_url, category_id, variant_groups, add_ons, created_at, deleted_at';
 
   // ── Fetch ─────────────────────────────────────────────────────────────────
 
@@ -74,6 +75,7 @@ class ProductService {
         .from('products')
         .update({'deleted_at': DateTime.now().toIso8601String()})
         .eq('id', id);
+    ProductBadgeService.invalidate();
   }
 
   // ── Upload image ──────────────────────────────────────────────────────────
@@ -99,6 +101,7 @@ class ProductService {
   static Product _fromRow(Map<String, dynamic> row) {
     return Product(
       id: row['id'] as String,
+      createdAt: DateTime.tryParse(row['created_at'] as String? ?? '')?.toUtc(),
       name: row['name'] as String,
       description: row['description'] as String? ?? '',
       price: (row['price'] as num).toDouble(),

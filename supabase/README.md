@@ -1,4 +1,42 @@
-# Login username Kara Coffee
+# Supabase Kara Coffee
+
+## Rilis operasional kasir 1.0.1+2
+
+Untuk proyek yang sudah memakai login username, `transactions`, `orders.business_date`
+dan `daily_cash_records`. Pastikan `login-username` sudah aktif dan kedua akun
+bisa masuk. Bila belum, ikuti bagian login di bawah terlebih dahulu.
+
+1. Siapkan cadangan dan APK baru. Jadwalkan di luar jam jualan karena aplikasi
+   lama menulis kas langsung ke tabel. Selesaikan pesanan yang masih diproses.
+2. Di SQL Editor sebagai `postgres`, jalankan **sekali**
+   [20261217_cashier_operations.sql](migrations/20261217_cashier_operations.sql)
+   secara utuh. Jangan jalankan ulang migrasi historis. Jika ada error, hentikan
+   rilis dan periksa pesan pertama. Migrasi berjalan dalam satu transaksi.
+3. Jalankan [verify_cashier_operations.sql](scripts/verify_cashier_operations.sql)
+   dan pastikan semua kolom `true`. Pasang APK baru di semua perangkat.
+4. Uji login kasir dan owner dengan USB terlepas, memakai Wi-Fi dan data seluler.
+   Coba buka ulang aplikasi, lalu periksa pemulihan ketika koneksi kembali.
+   Di **Pesanan → Laporan**, cek kesesuaian total tunai dan QRIS dengan laporan
+   admin pada tanggal yang sama. Filter status pesanan tidak memfilter laporan.
+   Input **Cek Kas** tidak disimpan. Cek badge di katalog setelah pesanan selesai.
+5. Finalisasi hanya saat benar-benar tutup toko. Kas awal pertama Rp100.000;
+   selanjutnya dari kembalian finalisasi terakhir, termasuk sesudah hari libur.
+   Bila ada hari yang terlewat, periksa dan tutup berurutan. Perubahan kas awal
+   maupun penjualan saat form terbuka bisa mengharuskan pemuatan ulang.
+   Sesudah ditutup, pesanan untuk hari itu terkunci sampai hari bisnis baru
+   (06.00 WIB). Pengeluaran owner tidak memotong laci. Laporan lama yang sudah
+   ditutup mempertahankan nominal rekonsiliasi saat finalisasi.
+
+Rilis ini membatasi transaksi keuangan dan catatan kas resmi. Checkout masih
+memakai HPP pada data produk dan item pesanan. RPC laporan kasir tidak memuat HPP.
+
+**Build Android:** `flutter build apk --release`. Jika `android/key.properties`
+tersedia, Gradle memakai `storeFile` (absolut atau relatif ke `android/`),
+`storePassword`, `keyAlias`, dan `keyPassword`. Simpan keystore dan kata sandi
+di luar Git. Tanpa konfigurasi itu, APK lokal memakai tanda tangan debug.
+Update di atas instalasi lama memerlukan sertifikat yang sama.
+
+## Login username Kara Coffee
 
 Urutan rilis: **Dashboard → profil → Edge Function → Flutter**. Jalankan file
 SQL yang disebut di bawah secara utuh, satu per satu, sebagai `postgres` di

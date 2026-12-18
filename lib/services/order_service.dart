@@ -4,6 +4,11 @@ import '../helpers/date_helper.dart';
 import '../models/cart_item.dart';
 import '../models/order.dart';
 import '../models/promo.dart';
+import 'product_badge_service.dart';
+
+class BusinessDayClosed implements Exception {
+  const BusinessDayClosed();
+}
 
 /// Supabase SQL (jalankan sekali):
 ///
@@ -137,13 +142,16 @@ class OrderService {
       'cash_tendered': cashTendered,
       'change_amount': changeAmount,
       'notes': notes,
-      // ── Fase 1: business_date snapshot saat transaksi ──────────────────────
-      'business_date': _dateOnly(getBusinessDate(DateTime.now().toUtc())),
+      // Tanggal bisnis ditentukan server pada saat insert (06.00 WIB).
     };
 
-    final data = await _sb.from('orders').insert(payload).select().single();
-
-    return Order.fromJson(data);
+    try {
+      final data = await _sb.from('orders').insert(payload).select().single();
+      return Order.fromJson(data);
+    } on PostgrestException catch (error) {
+      if (error.message == 'business_day_closed') throw const BusinessDayClosed();
+      rethrow;
+    }
   }
 
   // ── Fetch orders ──────────────────────────────────────────────────────────
@@ -153,18 +161,15 @@ class OrderService {
     final lastDay = DateTime(year, month + 1, 0).day;
     final to = '$year-${month.toString().padLeft(2, '0')}-${lastDay.toString().padLeft(2, '0')}';
 
-    var query = _sb
-        .from('orders')
-        .select()
-        .gte('business_date', from)
-        .lte('business_date', to)
-        .order('created_at', ascending: false);
-
-    final data = await query;
-    var orders = (data as List).map((e) => Order.fromJson(e)).toList();
-
-    if (status != null) {
-      orders = orders.where((o) => o.status == status).toList();
+    const pageSize = 500;
+    final orders = <Order>[];
+    while (true) {
+      var query = _sb.from('orders').select().gte('business_date', from).lte('business_date', to);
+      if (status != null) query = query.eq('status', status.name);
+      final data = await query.order('created_at', ascending: false).order('id')
+          .range(orders.length, orders.length + pageSize - 1);
+      orders.addAll(data.map(Order.fromJson));
+      if (data.length < pageSize) break;
     }
 
     return orders;
@@ -194,22 +199,25 @@ class OrderService {
   // ── Update status ─────────────────────────────────────────────────────────
 
   static Future<Order> complete(String id) async {
-    final now = DateTime.now().toIso8601String();
+    final now = DateTime.now().toUtc().toIso8601String();
     final data = await _sb
         .from('orders')
         .update({'status': 'completed', 'completed_at': now})
         .eq('id', id)
+        .eq('status', 'processing')
         .select()
         .single();
+    ProductBadgeService.invalidate();
     return Order.fromJson(data);
   }
 
   static Future<Order> cancel(String id) async {
-    final now = DateTime.now().toIso8601String();
+    final now = DateTime.now().toUtc().toIso8601String();
     final data = await _sb
         .from('orders')
         .update({'status': 'cancelled', 'cancelled_at': now})
         .eq('id', id)
+        .eq('status', 'processing')
         .select()
         .single();
     return Order.fromJson(data);

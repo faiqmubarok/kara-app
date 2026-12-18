@@ -1,17 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/category.dart';
 import '../../models/product.dart';
+import '../../models/product_badge.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/session_provider.dart';
 import '../../services/category_service.dart';
 import '../../services/product_service.dart';
+import '../../services/product_badge_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
 import '../../widgets/app_text_field.dart';
 import '../../widgets/product_item_card.dart';
 import '../../widgets/product_picker_sheet.dart';
 import 'product_form_screen.dart';
+import '../transactions/widgets/report_section_card.dart';
 
 class ProductsScreen extends StatefulWidget {
   const ProductsScreen({super.key});
@@ -20,12 +25,16 @@ class ProductsScreen extends StatefulWidget {
   State<ProductsScreen> createState() => _ProductsScreenState();
 }
 
-class _ProductsScreenState extends State<ProductsScreen> {
+class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObserver {
   List<Product> _products = [];
   List<Category> _categories = [];
   String? _selectedCategoryId;
   String _searchQuery = '';
   bool _loadingProducts = true;
+  bool _loadFailed = false;
+  ProductRanking? _ranking;
+  Timer? _refreshTimer;
+  int _badgeRequest = 0;
 
   // Controller dibuat sekali saja supaya teks tidak ter-reset saat rebuild.
   final TextEditingController _searchController = TextEditingController();
@@ -49,26 +58,66 @@ class _ProductsScreenState extends State<ProductsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadAll();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadAll() async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _loadBadges(force: true);
+    if (state == AppLifecycleState.paused) _refreshTimer?.cancel();
+  }
+
+  Future<void> _loadAll({bool force = false}) async {
+    unawaited(_loadBadges(force: force));
     await Future.wait([_loadProducts(), _loadCategories()]);
+  }
+
+  Future<void> _loadBadges({bool force = false}) async {
+    final request = ++_badgeRequest;
+    _refreshTimer?.cancel();
+    try {
+      final data = await ProductBadgeService.fetch(force: force);
+      if (!mounted || request != _badgeRequest) return;
+      setState(() => _ranking = data);
+      _scheduleRefresh();
+    } catch (_) {
+      if (!mounted || request != _badgeRequest) return;
+      // Jangan menghambat penjualan atau mempertahankan peringkat kedaluwarsa.
+      setState(() => _ranking = null);
+      _refreshTimer = Timer(const Duration(minutes: 1), _loadBadges);
+    }
+  }
+
+  void _scheduleRefresh() {
+    final ranking = _ranking;
+    if (ranking == null) return;
+    _refreshTimer?.cancel();
+    final delay = ranking.nextRefresh(_products, ProductBadgeService.now);
+    _refreshTimer = Timer(delay, _loadBadges);
   }
 
   Future<void> _loadProducts() async {
     if (!mounted) return;
-    setState(() => _loadingProducts = true);
+    setState(() {
+      _loadingProducts = true;
+      _loadFailed = false;
+    });
     try {
       final data = await ProductService.fetchAll();
-      if (mounted) setState(() => _products = data);
+      if (!mounted) return;
+      setState(() => _products = data);
+      _scheduleRefresh();
     } catch (_) {
+      if (mounted) setState(() => _loadFailed = true);
     } finally {
       if (mounted) setState(() => _loadingProducts = false);
     }
@@ -78,7 +127,15 @@ class _ProductsScreenState extends State<ProductsScreen> {
     try {
       final data = await CategoryService.fetchAll();
       if (mounted) setState(() => _categories = data);
-    } catch (_) {}
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Kategori gagal dimuat.'),
+          action: SnackBarAction(label: 'Coba Lagi', onPressed: _loadCategories),
+        ),
+      );
+    }
   }
 
   // ── Navigation ────────────────────────────────────────────────────────────
@@ -87,8 +144,12 @@ class _ProductsScreenState extends State<ProductsScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            ProductFormScreen(onSaved: (product) => setState(() => _products.insert(0, product))),
+        builder: (_) => ProductFormScreen(
+          onSaved: (product) {
+            setState(() => _products.insert(0, product));
+            _loadBadges(force: true);
+          },
+        ),
       ),
     );
   }
@@ -99,11 +160,17 @@ class _ProductsScreenState extends State<ProductsScreen> {
       MaterialPageRoute(
         builder: (_) => ProductFormScreen(
           product: product,
-          onSaved: (updated) => setState(() {
-            final i = _products.indexWhere((p) => p.id == updated.id);
-            if (i != -1) _products[i] = updated;
-          }),
-          onDeleted: (id) => setState(() => _products.removeWhere((p) => p.id == id)),
+          onSaved: (updated) {
+            setState(() {
+              final i = _products.indexWhere((p) => p.id == updated.id);
+              if (i != -1) _products[i] = updated;
+            });
+            _loadBadges(force: true);
+          },
+          onDeleted: (id) {
+            setState(() => _products.removeWhere((p) => p.id == id));
+            _loadBadges(force: true);
+          },
         ),
       ),
     );
@@ -130,6 +197,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final products = _filtered;
+    final now = ProductBadgeService.now;
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
@@ -283,7 +352,9 @@ class _ProductsScreenState extends State<ProductsScreen> {
                 Expanded(
                   child: _loadingProducts
                       ? const Center(child: CircularProgressIndicator())
-                      : _filtered.isEmpty
+                      : _loadFailed
+                      ? ReportLoadState('Gagal memuat produk', onRetry: () => _loadAll(force: true))
+                      : products.isEmpty
                       ? Center(
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -302,21 +373,26 @@ class _ProductsScreenState extends State<ProductsScreen> {
                           ),
                         )
                       : RefreshIndicator(
-                          onRefresh: _loadProducts,
+                          onRefresh: () => _loadAll(force: true),
                           child: ListView.builder(
+                            physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
-                            itemCount: _filtered.length,
+                            itemCount: products.length,
                             itemBuilder: (_, i) {
-                              final product = _filtered[i];
+                              final product = products[i];
                               return GestureDetector(
                                 onTap: _isAdmin ? () => _openEditProduct(product) : null,
                                 child: ProductItemCard(
                                   product: product,
-                                  trailing: AppIconButton(
-                                    icon: Icons.add,
-                                    variant: AppButtonVariant.primary,
-                                    size: AppButtonSize.xs,
-                                    onPressed: () => _openPickerSheet(product),
+                                  badges: _ranking?.badgesFor(product, now) ?? const [],
+                                  trailing: Tooltip(
+                                    message: 'Tambah ${product.name}',
+                                    child: AppIconButton(
+                                      icon: Icons.add,
+                                      variant: AppButtonVariant.primary,
+                                      size: AppButtonSize.md,
+                                      onPressed: () => _openPickerSheet(product),
+                                    ),
                                   ),
                                 ),
                               );
@@ -342,7 +418,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                       borderRadius: BorderRadius.circular(16),
                       boxShadow: [
                         BoxShadow(
-                          color: AppColors.primary.withOpacity(0.35),
+                          color: AppColors.primary.withValues(alpha: 0.35),
                           blurRadius: 12,
                           offset: const Offset(0, 4),
                         ),

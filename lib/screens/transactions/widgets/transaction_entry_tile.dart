@@ -5,6 +5,7 @@ import '../../../models/order.dart';
 import '../../../models/timeline_entry.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ui_extensions.dart';
+import '../../../widgets/app_badge.dart';
 import 'report_section_card.dart';
 
 class TransactionEntryTile extends StatelessWidget {
@@ -15,7 +16,7 @@ class TransactionEntryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (entry) {
-    OrderEntry(:final order) => _EntryTile(
+    OrderEntry(:final order) => EntryCard(
       onTap: onTap,
       cancelled: order.status == OrderStatus.cancelled,
       icon: Icons.receipt_long_outlined,
@@ -27,7 +28,7 @@ class TransactionEntryTile extends StatelessWidget {
       methodIcon: order.paymentMethod.uiIcon,
       methodLabel: order.paymentMethod.uiLabel,
     ),
-    TransactionEntry(:final tx) => _EntryTile(
+    TransactionEntry(:final tx) => EntryCard(
       onTap: onTap,
       cancelled: tx.isCancelled,
       icon: tx.type.icon,
@@ -46,7 +47,7 @@ class TransactionEntryTile extends StatelessWidget {
 // ENTRY TILE — satu widget untuk order & transaksi (sebelumnya 2 duplikat)
 // =============================================================================
 
-class _EntryTile extends StatelessWidget {
+class EntryCard extends StatelessWidget {
   final VoidCallback onTap;
   final bool cancelled;
   final IconData icon;
@@ -57,8 +58,15 @@ class _EntryTile extends StatelessWidget {
   final String amount;
   final IconData methodIcon;
   final String methodLabel;
+  final String? reference;
+  final Widget? badge;
+  final Widget? actions;
 
-  const _EntryTile({
+  const EntryCard({
+    super.key,
+    this.reference,
+    this.badge,
+    this.actions,
     required this.onTap,
     required this.cancelled,
     required this.icon,
@@ -84,113 +92,122 @@ class _EntryTile extends StatelessWidget {
       ),
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: cancelled ? AppColors.dangerSoft : iconBg,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(icon, size: 20, color: cancelled ? AppColors.danger : iconColor),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              decoration: strike,
-                              color: cancelled ? AppColors.primaryLight : AppColors.onBackground,
-                            ),
-                          ),
-                          Text(
-                            amount,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              decoration: strike,
-                              color: cancelled
-                                  ? AppColors.primaryLight
-                                  : iconColor == AppColors.success
-                                  ? AppColors.onBackground
-                                  : iconColor,
-                            ),
-                          ),
-                        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: cancelled ? AppColors.dangerSoft : iconBg,
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        spacing: 8,
-                        runSpacing: 4,
+                      child: Icon(icon, size: 20, color: cancelled ? AppColors.danger : iconColor),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            subtitle,
-                            style: const TextStyle(fontSize: 12, color: AppColors.primaryLight),
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            spacing: 8,
+                            runSpacing: 4,
                             children: [
-                              Icon(methodIcon, size: 14, color: AppColors.primaryLight),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  methodLabel,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.primaryLight,
-                                  ),
+                              Text(
+                                title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  decoration: strike,
+                                  color: cancelled
+                                      ? AppColors.primaryLight
+                                      : AppColors.onBackground,
+                                ),
+                              ),
+                              Text(
+                                amount,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  decoration: strike,
+                                  color: cancelled
+                                      ? AppColors.primaryLight
+                                      : iconColor == AppColors.success
+                                      ? AppColors.onBackground
+                                      : iconColor,
                                 ),
                               ),
                             ],
                           ),
-                          if (cancelled) const _CancelledBadge(),
+                          if (reference != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              reference!,
+                              style: const TextStyle(fontSize: 12, color: AppColors.primaryLight),
+                            ),
+                          ],
+                          const SizedBox(height: 4),
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                subtitle,
+                                style: const TextStyle(fontSize: 12, color: AppColors.primaryLight),
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(methodIcon, size: 14, color: AppColors.primaryLight),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      methodLabel,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.primaryLight,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (badge != null)
+                                badge!
+                              else if (cancelled)
+                                const OrderStatusBadge(OrderStatus.cancelled),
+                            ],
+                          ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
+            if (actions != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                child: Column(
+                  children: [
+                    const Divider(height: 1, color: AppColors.border),
+                    const SizedBox(height: 12),
+                    actions!,
+                  ],
+                ),
+              ),
+          ],
         ),
-      ),
-    );
-  }
-}
-
-class _CancelledBadge extends StatelessWidget {
-  const _CancelledBadge();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: AppColors.dangerSoft,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Text(
-        'Dibatalkan',
-        style: TextStyle(fontSize: 11, color: AppColors.danger, fontWeight: FontWeight.w600),
       ),
     );
   }

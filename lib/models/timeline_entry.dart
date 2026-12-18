@@ -1,3 +1,4 @@
+import '../helpers/date_helper.dart';
 import 'order.dart';
 import 'transaction.dart';
 
@@ -18,7 +19,7 @@ final class OrderEntry extends TimelineEntry {
 
   @override
   DateTime get businessDate =>
-      order.businessDate ?? DateTime(order.createdAt.year, order.createdAt.month, order.createdAt.day);
+      order.businessDate ?? getBusinessDate(order.createdAt.toUtc());
 
   @override
   String get paymentMethodLabel => order.paymentMethod.label;

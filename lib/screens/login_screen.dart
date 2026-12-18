@@ -121,8 +121,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
           transitionDuration: const Duration(milliseconds: 400),
-          pageBuilder: (_, anim, __) => const MainNavigation(),
-          transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
+          pageBuilder: (_, anim, _) => const MainNavigation(),
+          transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
         ),
       );
     } on LoginFailure catch (failure) {
@@ -130,6 +130,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       _showError(switch (failure) {
         LoginFailure.invalidCredentials => '$_identifierLabel atau password salah.',
         LoginFailure.rateLimited => 'Terlalu banyak percobaan. Coba lagi nanti.',
+        LoginFailure.network => 'Koneksi terputus atau terlalu lambat. Periksa internet dan coba lagi.',
         LoginFailure.unavailable => 'Tidak dapat masuk saat ini. Silakan coba lagi.',
       });
     } catch (_) {

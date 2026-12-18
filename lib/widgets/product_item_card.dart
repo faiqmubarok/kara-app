@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models/product.dart';
+import '../models/product_badge.dart';
 import '../theme/app_theme.dart';
+import 'product_badges.dart';
 import './product_thumbnail.dart';
 
 // Shared IDR formatter — file lain yang butuh ini bisa import dari sini.
@@ -79,6 +81,7 @@ class ProductItemCard extends StatelessWidget {
     required this.trailing,
     this.subtitle,
     this.showTag = true,
+    this.badges = const [],
     // showStock kept for call-site compat but no longer renders anything
     bool showStock = true,
   });
@@ -87,6 +90,7 @@ class ProductItemCard extends StatelessWidget {
   final Widget trailing;
   final String? subtitle;
   final bool showTag;
+  final List<ProductBadge> badges;
 
   @override
   Widget build(BuildContext context) {
@@ -98,71 +102,87 @@ class ProductItemCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.border),
       ),
-      child: Row(
-        children: [
-          // ── Thumbnail ────────────────────────────────────────────
-          ProductThumbnail(product: product),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact =
+              badges.isNotEmpty &&
+              constraints.maxWidth < 116 + MediaQuery.textScalerOf(context).scale(110);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  // ── Thumbnail ────────────────────────────────────────────
+                  ProductThumbnail(product: product),
+                  const SizedBox(width: 12),
 
-          const SizedBox(width: 12),
+                  // ── Text info ────────────────────────────────────────────────
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Name + optional tag
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                product.name,
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (showTag && badges.isEmpty && product.tag != null) ...[
+                              const SizedBox(width: 6),
+                              _TagBadge(tag: product.tag!),
+                            ],
+                          ],
+                        ),
 
-          // ── Text info ────────────────────────────────────────────────
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Name + optional tag
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        product.name,
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        if (!compact && badges.isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          ProductBadges(badges),
+                        ],
+                        const SizedBox(height: 3),
+
+                        // Description
+                        Text(
+                          product.description,
+                          style: const TextStyle(fontSize: 12, color: AppColors.primaryLight),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+
+                        // Optional subtitle
+                        if (subtitle != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle!,
+                            style: const TextStyle(fontSize: 12, color: AppColors.subtle),
+                          ),
+                        ],
+
+                        const SizedBox(height: 8),
+
+                        // Price
+                        Text(
+                          formatIdr(product.price),
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        ),
+                      ],
                     ),
-                    if (showTag && product.tag != null) ...[
-                      const SizedBox(width: 6),
-                      _TagBadge(tag: product.tag!),
-                    ],
-                  ],
-                ),
+                  ),
 
-                const SizedBox(height: 3),
+                  const SizedBox(width: 10),
 
-                // Description
-                Text(
-                  product.description,
-                  style: const TextStyle(fontSize: 12, color: AppColors.subtle),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-
-                // Optional subtitle
-                if (subtitle != null) ...[
-                  const SizedBox(height: 2),
-                  Text(subtitle!, style: const TextStyle(fontSize: 12, color: AppColors.subtle)),
+                  // ── Trailing action ──────────────────────────────────────────
+                  trailing,
                 ],
-
-                const SizedBox(height: 8),
-
-                // Price
-                Row(
-                  children: [
-                    Text(
-                      formatIdr(product.price),
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(width: 10),
-
-          // ── Trailing action ──────────────────────────────────────────
-          trailing,
-        ],
+              ),
+              if (compact) ...[const SizedBox(height: 8), ProductBadges(badges)],
+            ],
+          );
+        },
       ),
     );
   }
