@@ -1,4 +1,3 @@
-import '../helpers/date_helper.dart';
 import 'order.dart';
 import 'transaction.dart';
 
@@ -18,8 +17,7 @@ final class OrderEntry extends TimelineEntry {
   DateTime get createdAt => order.createdAt;
 
   @override
-  DateTime get businessDate =>
-      order.businessDate ?? getBusinessDate(order.createdAt.toUtc());
+  DateTime get businessDate => order.salesDate;
 
   @override
   String get paymentMethodLabel => order.paymentMethod.label;
@@ -40,10 +38,7 @@ final class TransactionEntry extends TimelineEntry {
 }
 
 /// Merge + sort dua list ke timeline gabungan, terbaru di atas.
-List<TimelineEntry> buildTimeline(
-  List<Order> orders,
-  List<AppTransaction> transactions,
-) {
+List<TimelineEntry> buildTimeline(List<Order> orders, List<AppTransaction> transactions) {
   final entries = <TimelineEntry>[
     ...orders.map(OrderEntry.new),
     ...transactions.map(TransactionEntry.new),
@@ -54,8 +49,7 @@ List<TimelineEntry> buildTimeline(
 
 /// Group timeline entries by business_date.
 /// Return: list of (businessDate, entries) sorted terbaru dulu.
-List<(DateTime date, List<TimelineEntry> entries)> groupByDate(
-    List<TimelineEntry> entries) {
+List<(DateTime date, List<TimelineEntry> entries)> groupByDate(List<TimelineEntry> entries) {
   final map = <String, (DateTime, List<TimelineEntry>)>{};
   for (final e in entries) {
     final d = e.businessDate;
@@ -66,7 +60,6 @@ List<(DateTime date, List<TimelineEntry> entries)> groupByDate(
       map[key] = (d, [e]);
     }
   }
-  final sorted = map.values.toList()
-    ..sort((a, b) => b.$1.compareTo(a.$1));
+  final sorted = map.values.toList()..sort((a, b) => b.$1.compareTo(a.$1));
   return sorted;
 }

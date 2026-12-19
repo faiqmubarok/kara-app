@@ -1,5 +1,36 @@
 # Supabase Kara Coffee
 
+## Laporan dan saldo usaha
+
+Laporan admin menggunakan skema operasional kasir yang ada, tanpa migrasi
+keuangan tambahan. Batas hari bisnis adalah pukul 06.00 WIB.
+
+- **Modal awal**: bila perlu, catat melalui Transaksi → Pemasukan sekali untuk
+  masing-masing sumber uang (Tunai atau QRIS / GoPay). Catat hanya uang yang
+  belum tercakup dalam riwayat. Tombol isi cepat hanya mengisi deskripsi.
+- **Saldo akhir** = saldo sebelumnya + penjualan selesai setelah diskon +
+  pemasukan − pengeluaran − penarikan pribadi. Saldo dihitung per metode,
+  mulai dari nol, dan boleh negatif. Pembatalan tidak dihitung. Saldo akhir
+  hari atau bulan sebelumnya tetap dibawa melewati periode kosong.
+- **Laba kotor** = omzet setelah diskon − HPP produk terjual. HPP tidak
+  mengurangi saldo lagi. Uang laci yang diserahkan ke owner tetap uang usaha;
+  tutup kas dan kembalian tidak mengubah saldo usaha.
+- **Posisi Uang Saat Ini** di aplikasi selalu sampai hari bisnis ini. Saldo di
+  laporan bulanan hanya sampai akhir periode terpilih, termasuk saat melihat bulan lama.
+- **Ekspor admin**: pilih bulan di Transaksi atau Keuangan. Di Keuangan tekan
+  tombol unduh untuk bulan terpilih (sampai hari bisnis ini untuk bulan
+  berjalan). Untuk laporan harian, buka Transaksi → Laporan → Ekspor PDF.
+  Chrome mengunduh berkas `.pdf`; perangkat seluler membuka menu berbagi.
+- **PDF harian** memisahkan perubahan saldo usaha dari kas laci. Kas aktual,
+  selisih, kembalian, catatan, dan setoran berasal dari hasil tutup kas final.
+  **PDF bulanan** merangkum penjualan per minggu, produk, pengeluaran berdasarkan
+  deskripsi, saldo tercatat per metode, dan hari dengan selisih. Saldo QRIS
+  belum mencerminkan status pencairan. Pengeluaran bisa termasuk pembelian stok
+  dan peralatan sehingga tidak otomatis dianggap biaya operasional.
+- Untuk memeriksa tata letak dengan data simulasi, jalankan
+  `flutter test --dart-define=KARA_PDF_PREVIEW=true test/pdf_report_test.dart`.
+  Contoh laporan tersedia di `build/reports/`.
+
 ## Rilis operasional kasir 1.0.1+2
 
 Untuk proyek yang sudah memakai login username, `transactions`, `orders.business_date`

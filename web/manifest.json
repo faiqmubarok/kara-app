@@ -1,6 +1,6 @@
 {
-    "name": "kara_app",
-    "short_name": "kara_app",
+    "name": "Kara Pos",
+    "short_name": "Kara Pos",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

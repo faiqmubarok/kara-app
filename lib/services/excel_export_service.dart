@@ -1,248 +1,384 @@
-import 'dart:io';
-
 import 'package:excel/excel.dart';
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../helpers/date_helper.dart';
+import '../models/cashier_daily_summary.dart';
+import '../models/daily_cash_record.dart';
 import '../models/order.dart';
 import '../models/transaction.dart';
-import '../services/order_service.dart';
-import '../services/transaction_service.dart';
+import 'business_query.dart';
+import 'daily_cash_service.dart';
+import 'finance_service.dart';
 
 class ExcelExportService {
   ExcelExportService._();
 
-  static const _months = [
-    '',
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'Mei',
-    'Jun',
-    'Jul',
-    'Agu',
-    'Sep',
-    'Okt',
-    'Nov',
-    'Des',
-  ];
-
-  /// Export laporan range bulan ke file .xlsx lalu share.
-  /// Sheet: Ringkasan, Detail Transaksi, Rekap Pengeluaran, Penarikan Owner.
-  static Future<void> exportAndShare({
-    required int fromYear,
-    required int fromMonth,
-    required int toYear,
-    required int toMonth,
-  }) async {
-    // ── Kumpulkan orders per bulan ─────────────────────────────────────────
-    final summaries = <FinancialSummary>[];
-    var y = fromYear;
-    var m = fromMonth;
-    while (y < toYear || (y == toYear && m <= toMonth)) {
-      summaries.add(await OrderService.getMonthSummary(y, m));
-      m++;
-      if (m > 12) {
-        m = 1;
-        y++;
-      }
+  static Future<void> export(FinancialReport report, {CashierDailySummary? drawer}) async {
+    final stats = report.stats;
+    final records = await DailyCashService.finalizedForPeriod(stats.from, stats.to, drawer: drawer);
+    final workbook = buildWorkbook(report, records, drawer: drawer);
+    final name = drawer == null
+        ? 'Kara_Keuangan_${dateKey(stats.from)}_${dateKey(stats.to)}.xlsx'
+        : 'Kara_Harian_${dateKey(stats.from)}.xlsx';
+    // save mengunduh langsung di browser dan mengembalikan byte di perangkat.
+    final bytes = workbook.save(fileName: name);
+    if (bytes == null || bytes.isEmpty) {
+      throw StateError('File Excel tidak terbentuk.');
     }
-
-    // ── Kumpulkan transactions untuk sheet rekap ───────────────────────────
-    final allTransactions = <AppTransaction>[];
-    y = fromYear;
-    m = fromMonth;
-    while (y < toYear || (y == toYear && m <= toMonth)) {
-      final txs = await TransactionService.fetchByBusinessMonth(y, m);
-      allTransactions.addAll(txs.where((t) => t.isActive));
-      m++;
-      if (m > 12) {
-        m = 1;
-        y++;
-      }
+    if (!kIsWeb) {
+      await Share.shareXFiles(
+        [
+          XFile.fromData(
+            Uint8List.fromList(bytes),
+            name: name,
+            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          ),
+        ],
+        fileNameOverrides: [name],
+        subject: name,
+      );
     }
-
-    final excel = Excel.createExcel();
-
-    _buildSummarySheet(excel, summaries);
-    _buildTransactionSheet(excel, summaries);
-    _buildExpenseRecapSheet(excel, allTransactions);
-    _buildWithdrawalSheet(excel, allTransactions);
-
-    excel.delete('Sheet1');
-
-    final bytes = excel.encode();
-    if (bytes == null) return;
-
-    final fileName =
-        'laporan_${fromYear}_${_months[fromMonth].toLowerCase()}-${toYear}_${_months[toMonth].toLowerCase()}.xlsx';
-
-    if (kIsWeb) return;
-
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$fileName');
-    await file.writeAsBytes(bytes);
-
-    await Share.shareXFiles([
-      XFile(
-        file.path,
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      ),
-    ], subject: 'Laporan Keuangan $fileName');
   }
 
-  // ── Sheet builders ────────────────────────────────────────────────────────
+  // Gunakan data yang sedang dilihat owner, tanpa mengambil ulang bulan penuh.
+  static Excel buildWorkbook(
+    FinancialReport report,
+    List<DailyCashRecord> records, {
+    CashierDailySummary? drawer,
+  }) {
+    final stats = report.stats;
+    final book = Excel.createExcel();
+    book.rename('Sheet1', 'Ringkasan');
+    final summary = _Table(book['Ringkasan'], [38, 32, 22, 22, 22]);
+    final period = stats.from == stats.to
+        ? formatBusinessDate(stats.from)
+        : '${formatBusinessDateShort(stats.from)} – ${formatBusinessDateShort(stats.to)}';
+    summary
+      ..header(['KARA COFFEE', drawer == null ? 'Laporan Keuangan' : 'Laporan Harian'])
+      ..row(['Periode bisnis • WIB', period])
+      ..header(['Penjualan', 'Nilai'])
+      ..row(['Pesanan selesai', IntCellValue(stats.orderCount)])
+      ..row(['Item terjual', IntCellValue(stats.itemsSold)])
+      ..row(['Tunai', stats.sales(PaymentMethodType.cash)])
+      ..row(['QRIS / GoPay', stats.sales(PaymentMethodType.qris)])
+      ..row(['Diskon', stats.discount])
+      ..row(['Omzet setelah diskon', stats.revenue])
+      ..row(['HPP terjual', stats.totalCost])
+      ..row(['Laba kotor', stats.grossProfit], highlight: true);
+    final flows = [...report.balances.values, report.total];
+    summary
+      ..header([
+        'Rekapitulasi saldo',
+        for (final method in report.balances.keys) method.label,
+        'Total',
+      ])
+      ..row([
+        drawer == null ? 'Saldo akhir bulan sebelumnya' : 'Saldo akhir hari sebelumnya',
+        for (final flow in flows) flow.opening,
+      ])
+      ..row(['Penjualan', for (final flow in flows) flow.sales])
+      ..row(['Pemasukan', for (final flow in flows) flow.income])
+      ..row(['Pengeluaran', for (final flow in flows) -flow.expenses])
+      ..row(['Penarikan owner', for (final flow in flows) -flow.withdrawals])
+      ..row(['Perubahan saldo', for (final flow in flows) flow.change])
+      ..row(['Saldo akhir', for (final flow in flows) flow.closing], highlight: true);
 
-  static void _buildSummarySheet(Excel excel, List<FinancialSummary> summaries) {
-    final sheet = excel['Ringkasan'];
-    _writeHeaders(sheet, [
-      'Bulan',
-      'Omzet',
-      'HPP',
-      'Laba Kotor',
-      'Margin (%)',
-      'Pengeluaran',
-      'Pemasukan Lain',
-      'Laba Bersih',
-      'Jml Transaksi',
-      'Avg Order',
-    ]);
-    for (final s in summaries) {
-      sheet.appendRow([
-        TextCellValue('${_months[s.month]} ${s.year}'),
-        DoubleCellValue(s.revenue),
-        DoubleCellValue(s.totalCost),
-        DoubleCellValue(s.grossProfit),
-        DoubleCellValue(double.parse(s.grossMargin.toStringAsFixed(2))),
-        DoubleCellValue(s.totalExpenses),
-        DoubleCellValue(s.totalOtherIncomes),
-        DoubleCellValue(s.netProfit),
-        IntCellValue(s.orderCount),
-        DoubleCellValue(s.avgOrderValue),
+    final daily =
+        _Table(book['Rekap Harian'], [17, 12, 12, 19, 19, 19, 19, 19, 20, 20, 20, 20, 20, 20, 20])
+          ..header([
+            'Tanggal bisnis',
+            'Pesanan',
+            'Item',
+            'Penjualan tunai',
+            'Penjualan QRIS',
+            'Diskon',
+            'Omzet',
+            'HPP',
+            'Laba kotor',
+            'Saldo sebelumnya',
+            'Pemasukan',
+            'Pengeluaran',
+            'Penarikan owner',
+            'Perubahan saldo',
+            'Saldo akhir',
+          ]);
+    final days = report.byDay.toList();
+    for (final entry in days) {
+      final day = entry.stats;
+      daily.row([
+        day.from,
+        IntCellValue(day.orderCount),
+        IntCellValue(day.itemsSold),
+        day.sales(PaymentMethodType.cash),
+        day.sales(PaymentMethodType.qris),
+        day.discount,
+        day.revenue,
+        day.totalCost,
+        day.grossProfit,
+        entry.total.opening,
+        entry.total.income,
+        -entry.total.expenses,
+        -entry.total.withdrawals,
+        entry.total.change,
+        entry.total.closing,
       ]);
     }
-  }
 
-  static void _buildTransactionSheet(Excel excel, List<FinancialSummary> summaries) {
-    final sheet = excel['Detail Transaksi'];
-    _writeHeaders(sheet, [
-      'Tanggal',
-      'No. Pesanan',
-      'Kasir',
-      'Pelanggan',
-      'Item',
-      'Subtotal',
-      'Diskon',
-      'Promo',
-      'Total',
-      'Metode Bayar',
-      'HPP',
-      'Laba Kotor',
-    ]);
-    for (final s in summaries) {
-      for (final o in s.orders) {
-        final itemsSummary = o.items.map((i) => '${i.quantity}× ${i.productName}').join(', ');
-        sheet.appendRow([
-          TextCellValue(_formatDate(o.createdAt)),
-          TextCellValue(o.orderNumber),
-          TextCellValue(o.cashierName ?? '-'),
-          TextCellValue(o.customerName ?? '-'),
-          TextCellValue(itemsSummary),
-          DoubleCellValue(o.subtotal),
-          DoubleCellValue(o.discountAmount),
-          TextCellValue(o.promoName ?? '-'),
-          DoubleCellValue(o.total),
-          TextCellValue(o.paymentMethod.label),
-          DoubleCellValue(o.totalCost),
-          DoubleCellValue(o.grossProfit),
+    final detail =
+        _Table(book['Detail Pesanan'], [17, 13, 24, 18, 22, 52, 18, 18, 22, 18, 16, 18, 18])
+          ..header([
+            'Tanggal bisnis',
+            'Jam WIB',
+            'No. pesanan',
+            'Kasir',
+            'Pelanggan',
+            'Item',
+            'Subtotal',
+            'Diskon',
+            'Promo',
+            'Total',
+            'Pembayaran',
+            'HPP',
+            'Laba kotor',
+          ]);
+    for (final order in stats.completedOrders.reversed) {
+      detail.row([
+        order.salesDate,
+        formatTimeWib(order.createdAt),
+        order.orderNumber,
+        order.cashierName,
+        order.customerName,
+        order.items.map((item) => '${item.quantity}× ${item.productName}').join(', '),
+        order.subtotal,
+        order.discountAmount,
+        order.promoName,
+        order.total,
+        order.paymentMethod.label,
+        order.totalCost,
+        order.grossProfit,
+      ]);
+    }
+
+    final products = _Table(book['Penjualan Produk'], [36, 15, 22, 20, 20, 16])
+      ..header(['Produk', 'Terjual', 'Omzet neto', 'HPP', 'Laba kotor', 'Margin (%)']);
+    for (final p in stats.salesByProduct) {
+      products.row([p.name, IntCellValue(p.qty), p.omzet, p.hpp, p.profit, _Percent(p.margin)]);
+    }
+
+    final items =
+        _Table(book['Detail Produk'], [17, 24, 20, 34, 28, 28, 12, 19, 19, 21, 19, 19, 19])
+          ..header([
+            'Tanggal bisnis',
+            'No. pesanan',
+            'Pembayaran',
+            'Produk',
+            'Varian',
+            'Tambahan',
+            'Jumlah',
+            'Harga satuan',
+            'Subtotal',
+            'Alokasi diskon',
+            'Omzet neto',
+            'HPP',
+            'Laba kotor',
+          ]);
+    for (final sale in stats.soldItems) {
+      final item = sale.item;
+      items.row([
+        sale.order.salesDate,
+        sale.order.orderNumber,
+        sale.order.paymentMethod.label,
+        item.productName,
+        item.variantSummary,
+        item.addonSummary,
+        IntCellValue(item.quantity),
+        item.unitPrice,
+        item.subtotal,
+        item.subtotal - sale.omzet,
+        sale.omzet,
+        item.costTotal,
+        sale.omzet - item.costTotal,
+      ]);
+    }
+
+    for (final type in TransactionType.values) {
+      final movements = _Table(book[type.label], [18, 24, 44, 21, 20, 21])
+        ..header([
+          'Tanggal bisnis',
+          'Dicatat (WIB)',
+          'Deskripsi',
+          type.isCredit ? 'Masuk ke' : 'Sumber dana',
+          'Nominal',
+          'Dampak saldo',
+        ]);
+      for (final tx in stats.activeTransactions.reversed.where((tx) => tx.type == type)) {
+        movements.row([
+          tx.businessDate,
+          formatDateTimeWib(tx.createdAt),
+          tx.description,
+          tx.paymentMethod.label,
+          tx.amount,
+          tx.signedAmount,
+        ]);
+      }
+      final amount = stats.amountFor(type);
+      movements.row([
+        'Total',
+        null,
+        null,
+        null,
+        amount,
+        type.isCredit ? amount : -amount,
+      ], highlight: true);
+    }
+
+    final cash = _Table(book['Tutup Kas'], [17, 21, 18, 19, 18, 18, 20, 20, 40])
+      ..header([
+        'Tanggal bisnis',
+        'Status',
+        'Kas awal',
+        'Kas sistem',
+        'Kas aktual',
+        'Selisih',
+        'Kembalian',
+        'Setoran bersih',
+        'Catatan',
+      ]);
+    final closed = {for (final r in records) r.businessDate: r};
+    final dates = {...closed.keys, ...days.map((day) => day.stats.from)}.toList()..sort();
+    for (final date in dates) {
+      final r = closed[date];
+      cash.row([
+        date,
+        r == null ? 'Belum ditutup' : 'Sudah ditutup',
+        r?.openingCash ?? drawer?.openingCash,
+        r?.closingCashExpected ?? drawer?.expectedCash,
+        r?.closingCashActual,
+        r?.cashVariance,
+        r?.floatCash,
+        r?.cashDeposited,
+        r?.notes,
+      ]);
+    }
+
+    final balances = _Table(book['Saldo per Metode'], [17, 20, 21, 19, 19, 19, 21, 21, 21])
+      ..header([
+        'Tanggal bisnis',
+        'Metode',
+        'Saldo sebelumnya',
+        'Penjualan',
+        'Pemasukan',
+        'Pengeluaran',
+        'Penarikan owner',
+        'Perubahan saldo',
+        'Saldo akhir',
+      ]);
+    for (final day in days) {
+      for (final entry in day.balances.entries) {
+        final flow = entry.value;
+        balances.row([
+          day.stats.from,
+          entry.key.label,
+          flow.opening,
+          flow.sales,
+          flow.income,
+          -flow.expenses,
+          -flow.withdrawals,
+          flow.change,
+          flow.closing,
         ]);
       }
     }
+    final total = report.total;
+    balances.row([
+      'Total periode',
+      'Semua metode',
+      total.opening,
+      total.sales,
+      total.income,
+      -total.expenses,
+      -total.withdrawals,
+      total.change,
+      total.closing,
+    ], highlight: true);
+    return book;
   }
+}
 
-  /// Sheet rekap pengeluaran: group by description, sort by total DESC.
-  /// Include kolom frekuensi dan persentase dari total.
-  static void _buildExpenseRecapSheet(Excel excel, List<AppTransaction> transactions) {
-    final expenses = transactions.where((t) => t.type == TransactionType.expense).toList();
+class _Percent {
+  final double value;
+  const _Percent(this.value);
+}
 
-    final totalAll = expenses.fold(0.0, (s, t) => s + t.amount);
-
-    // Group by description
-    final map = <String, ({double total, int count})>{};
-    for (final t in expenses) {
-      final existing = map[t.description];
-      if (existing != null) {
-        map[t.description] = (total: existing.total + t.amount, count: existing.count + 1);
-      } else {
-        map[t.description] = (total: t.amount, count: 1);
-      }
-    }
-
-    // Sort by total DESC
-    final sorted = map.entries.toList()..sort((a, b) => b.value.total.compareTo(a.value.total));
-
-    final sheet = excel['Rekap Pengeluaran'];
-    _writeHeaders(sheet, ['Deskripsi', 'Total', 'Jumlah Pembelian', '% dari Total']);
-
-    for (final e in sorted) {
-      final pct = totalAll > 0
-          ? double.parse((e.value.total / totalAll * 100).toStringAsFixed(2))
-          : 0.0;
-      sheet.appendRow([
-        TextCellValue(e.key),
-        DoubleCellValue(e.value.total),
-        IntCellValue(e.value.count),
-        DoubleCellValue(pct),
-      ]);
-    }
-
-    // Baris total
-    if (sorted.isNotEmpty) {
-      sheet.appendRow([
-        TextCellValue('TOTAL'),
-        DoubleCellValue(totalAll),
-        IntCellValue(expenses.length),
-        DoubleCellValue(100.0),
-      ]);
+/// Nominal tetap numerik dan tanggal tetap bisa difilter di spreadsheet.
+class _Table {
+  final Sheet sheet;
+  _Table(this.sheet, List<double> widths) {
+    for (final (i, width) in widths.indexed) {
+      sheet.setColumnWidth(i, width);
     }
   }
 
-  static void _buildWithdrawalSheet(Excel excel, List<AppTransaction> transactions) {
-    final withdrawals = transactions
-        .where((t) => t.type == TransactionType.ownerWithdrawal)
-        .toList();
+  static final _heading = CellStyle(
+    bold: true,
+    fontColorHex: ExcelColor.white,
+    backgroundColorHex: ExcelColor.fromHexString('FF1C1C1E'),
+    verticalAlign: VerticalAlign.Center,
+  );
+  static final _total = CellStyle(
+    bold: true,
+    backgroundColorHex: ExcelColor.fromHexString('FFE4F4E9'),
+  );
+  static final _money = CellStyle(
+    horizontalAlign: HorizontalAlign.Right,
+    numberFormat: const CustomNumericNumFormat(formatCode: '"Rp" #,##0;[Red]-"Rp" #,##0'),
+  );
+  static final _date = CellStyle(
+    numberFormat: const CustomDateTimeNumFormat(formatCode: 'dd/mm/yyyy'),
+  );
+  static final _percent = CellStyle(
+    horizontalAlign: HorizontalAlign.Right,
+    numberFormat: NumFormat.standard_10,
+  );
 
-    final sheet = excel['Penarikan Owner'];
-    _writeHeaders(sheet, ['Tanggal', 'Keterangan', 'Metode', 'Nominal']);
-
-    for (final t in withdrawals) {
-      sheet.appendRow([
-        TextCellValue(_formatDate(t.transactionDate)),
-        TextCellValue(t.description),
-        TextCellValue(t.paymentMethod.label),
-        DoubleCellValue(t.amount),
-      ]);
-    }
-
-    if (withdrawals.isNotEmpty) {
-      final total = withdrawals.fold(0.0, (s, t) => s + t.amount);
-      sheet.appendRow([
-        TextCellValue('TOTAL'),
-        TextCellValue(''),
-        TextCellValue(''),
-        DoubleCellValue(total),
-      ]);
-    }
+  void header(List<String> labels) {
+    sheet.setRowHeight(sheet.maxRows, 24);
+    row(labels, heading: true);
   }
 
-  // ── Helpers ───────────────────────────────────────────────────────────────
-
-  static void _writeHeaders(Sheet sheet, List<String> headers) {
-    sheet.appendRow(headers.map((h) => TextCellValue(h)).toList());
+  void row(List<Object?> cells, {bool heading = false, bool highlight = false}) {
+    final index = sheet.maxRows;
+    for (final (i, value) in cells.indexed) {
+      if (value == null) continue;
+      final (cell, style) = switch (value) {
+        DateTime d => (DateCellValue.fromDateTime(d), _date),
+        // Di Chrome nominal bulat juga lolos pengecekan `is int`.
+        IntCellValue count => (count, null),
+        num n => (
+          DoubleCellValue(n.toDouble()),
+          highlight
+              ? _total.copyWith(
+                  numberFormat: _money.numberFormat,
+                  horizontalAlignVal: HorizontalAlign.Right,
+                )
+              : _money,
+        ),
+        _Percent p => (DoubleCellValue(p.value / 100), _percent),
+        _ => (
+          TextCellValue(value.toString()),
+          heading
+              ? _heading
+              : highlight
+              ? _total
+              : null,
+        ),
+      };
+      sheet.updateCell(
+        CellIndex.indexByColumnRow(columnIndex: i, rowIndex: index),
+        cell,
+        cellStyle: style,
+      );
+    }
   }
-
-  static String _formatDate(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 }

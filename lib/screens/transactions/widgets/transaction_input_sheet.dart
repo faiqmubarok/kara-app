@@ -5,7 +5,6 @@ import '../../../helpers/date_helper.dart';
 import '../../../helpers/thousand_separator_formatter.dart';
 import '../../../models/transaction.dart';
 import '../../../services/transaction_service.dart';
-import '../../../theme/app_theme.dart';
 import '../../../theme/ui_extensions.dart';
 import '../../../widgets/app_button.dart';
 import '../../../widgets/app_chip.dart';
@@ -17,7 +16,7 @@ import 'period_bar.dart';
 /// Mendukung semua tipe: income, expense, owner_withdrawal.
 class TransactionInputSheet extends StatefulWidget {
   final TransactionType type;
-  final VoidCallback onSaved;
+  final ValueChanged<DateTime> onSaved;
 
   const TransactionInputSheet({super.key, required this.type, required this.onSaved});
 
@@ -28,16 +27,25 @@ class TransactionInputSheet extends StatefulWidget {
 class _TransactionInputSheetState extends State<TransactionInputSheet> {
   final _amountCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
-  final _descFocus = FocusNode();
 
   PaymentMethodTx _method = PaymentMethodTx.cash;
   DateTime _date = todayBusinessDate();
 
-  List<(String, int)> _suggestions = [];
-  List<(String, int)> _filtered = [];
+  List<String> get _shortcuts => switch (widget.type) {
+    TransactionType.income => const ['Modal Awal', 'Sponsor', 'Kerja Sama'],
+    TransactionType.expense => const [
+      'Sewa Tempat',
+      'Listrik',
+      'Gas',
+      'Bahan Baku',
+      'Operasional',
+      'Peralatan',
+      'Internet',
+    ],
+    TransactionType.ownerWithdrawal => const [],
+  };
 
   bool _saving = false;
-  bool _showSuggestions = false;
   String? _error;
 
   String get _title => switch (widget.type) {
@@ -47,45 +55,18 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
   };
 
   @override
-  void initState() {
-    super.initState();
-    _loadSuggestions();
-    _descCtrl.addListener(_onDescChanged);
-    _descFocus.addListener(_onDescChanged);
-  }
-
-  @override
   void dispose() {
     _amountCtrl.dispose();
     _descCtrl.dispose();
-    _descFocus.dispose();
     super.dispose();
   }
 
-  Future<void> _loadSuggestions() async {
-    try {
-      final s = await TransactionService.fetchDescriptionSuggestions(widget.type);
-      if (!mounted) return;
-      _suggestions = s;
-      if (_descFocus.hasFocus) _onDescChanged();
-    } catch (_) {
-      // Saran bersifat opsional, deskripsi tetap bisa diketik manual.
-    }
-  }
-
-  void _onDescChanged() {
-    final q = _descCtrl.text.trim().toLowerCase();
-    if (q.isEmpty) {
-      setState(() {
-        _filtered = _suggestions.take(5).toList();
-        _showSuggestions = _descFocus.hasFocus;
-      });
-    } else {
-      setState(() {
-        _filtered = _suggestions.where((s) => s.$1.toLowerCase().contains(q)).take(5).toList();
-        _showSuggestions = _descFocus.hasFocus && _filtered.isNotEmpty;
-      });
-    }
+  void _fillDescription(String text) {
+    _descCtrl.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _clearError(text);
   }
 
   Future<void> _pickDate() async {
@@ -93,7 +74,8 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
       context: context,
       initialDate: _date,
       firstDate: DateTime(2020),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
+      lastDate: todayBusinessDate(),
+      currentDate: todayBusinessDate(),
       locale: const Locale('id', 'ID'),
     );
     if (picked != null && mounted) {
@@ -106,7 +88,7 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
     final amount = double.tryParse(amountRaw);
     final desc = _descCtrl.text.trim();
 
-    if (amount == null || amount <= 0) {
+    if (amount == null || !amount.isFinite || amount <= 0) {
       _showError('Nominal harus lebih dari 0');
       return;
     }
@@ -120,7 +102,7 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
       _error = null;
     });
     try {
-      await TransactionService.create(
+      final saved = await TransactionService.create(
         type: widget.type,
         amount: amount,
         description: desc,
@@ -129,9 +111,9 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
       );
       if (!mounted) return;
       Navigator.pop(context);
-      widget.onSaved();
-    } catch (e) {
-      _showError('Gagal menyimpan: $e');
+      widget.onSaved(saved.businessDate);
+    } catch (_) {
+      _showError('Transaksi belum terkonfirmasi. Periksa riwayat sebelum mencoba lagi.');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -169,6 +151,7 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
             onChanged: _clearError,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(15),
               const ThousandSeparatorFormatter(),
             ],
           ),
@@ -176,19 +159,26 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
           AppTextField(
             label: 'Deskripsi *',
             controller: _descCtrl,
-            focusNode: _descFocus,
             onChanged: _clearError,
             textCapitalization: TextCapitalization.sentences,
-            hint: switch (type) {
-              TransactionType.expense => 'Contoh: Beli susu UHT',
-              TransactionType.income => 'Contoh: Tambahan modal',
-              TransactionType.ownerWithdrawal => 'Contoh: Penarikan pribadi',
-            },
-            onTap: _onDescChanged,
+            hint: 'Masukkan deskripsi',
           ),
-          if (_showSuggestions && _filtered.isNotEmpty) ...[
+          if (_shortcuts.isNotEmpty) ...[
             const SizedBox(height: 6),
-            TextFieldTapRegion(child: _suggestionList()),
+            TextFieldTapRegion(
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final text in _shortcuts)
+                    ActionChip(
+                      label: Text(text),
+                      labelStyle: const TextStyle(fontSize: 12),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _saving ? null : () => _fillDescription(text),
+                    ),
+                ],
+              ),
+            ),
           ],
           const SizedBox(height: 16),
           const Text(
@@ -207,55 +197,10 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
             onTap: _pickDate,
             child: Text(formatBusinessDateShort(_date), style: const TextStyle(fontSize: 14)),
           ),
-          if (_date.isAfter(todayBusinessDate())) ...[
-            const SizedBox(height: 6),
-            const Row(
-              children: [
-                Icon(Icons.info_outline_rounded, color: AppColors.primaryLight, size: 16),
-                SizedBox(width: 6),
-                Expanded(child: Text('Tanggal ini di masa depan.', style: TextStyle(fontSize: 12))),
-              ],
-            ),
-          ],
         ],
       ),
       errorText: _error,
       footer: AppButton(label: 'Simpan', isLoading: _saving, onPressed: _save),
-    );
-  }
-
-  Widget _suggestionList() {
-    return Material(
-      color: AppColors.card,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: AppColors.border),
-      ),
-      child: Column(
-        children: [
-          for (final (i, (desc, count)) in _filtered.indexed) ...[
-            if (i > 0) const Divider(height: 1, indent: 14),
-            ListTile(
-              title: Text(desc, style: const TextStyle(fontSize: 14)),
-              trailing: Text(
-                '$count×',
-                style: const TextStyle(fontSize: 12, color: AppColors.primaryLight),
-              ),
-              onTap: () {
-                _descCtrl.value = TextEditingValue(
-                  text: desc,
-                  selection: TextSelection.collapsed(offset: desc.length),
-                );
-                setState(() {
-                  _showSuggestions = false;
-                  _error = null;
-                });
-              },
-            ),
-          ],
-        ],
-      ),
     );
   }
 }

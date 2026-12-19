@@ -444,39 +444,35 @@ class _PaymentScreenState extends State<PaymentScreen> {
       children: [
         const SizedBox(height: 12),
         _sectionTitle('Uang Diterima'),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: AppButton(
-                  label: 'Uang Pas',
-                  size: AppButtonSize.md,
-                  variant: _cashPaid == _total
-                      ? AppButtonVariant.primary
-                      : AppButtonVariant.outline,
-                  onPressed: () => _setCash(_total),
-                ),
-              ),
-            ),
-            ...quick.asMap().entries.map((e) {
-              final a = e.value;
-              final isLast = e.key == quick.length - 1;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(right: isLast ? 0 : 8),
-                  child: AppButton(
-                    label: formatIdr(a),
-                    size: AppButtonSize.md,
-                    variant: _cashPaid == a ? AppButtonVariant.primary : AppButtonVariant.outline,
-                    onPressed: () => _setCash(a),
-                  ),
-                ),
-              );
-            }),
-          ],
-        ),
+const SizedBox(height: 12),
+GridView.count(
+  crossAxisCount: 2,
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
+  crossAxisSpacing: 8,
+  mainAxisSpacing: 8,
+  childAspectRatio: 3, // atur tinggi tombol: makin besar angka, makin pendek
+  children: [
+    AppButton(
+      label: 'Uang Pas',
+      size: AppButtonSize.md,
+      variant: _cashPaid == _total
+          ? AppButtonVariant.primary
+          : AppButtonVariant.outline,
+      onPressed: () => _setCash(_total),
+    ),
+    ...quick.map(
+      (a) => AppButton(
+        label: formatIdr(a),
+        size: AppButtonSize.md,
+        variant: _cashPaid == a
+            ? AppButtonVariant.primary
+            : AppButtonVariant.outline,
+        onPressed: () => _setCash(a),
+      ),
+    ),
+  ],
+),
         const SizedBox(height: 12),
         TextField(
           controller: _cashCtrl,

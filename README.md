@@ -7,7 +7,7 @@ Aplikasi kasir (POS) untuk Kara Coffee, dibangun dengan Flutter dan Supabase.
 - Autentikasi kasir dengan Supabase Auth
 - Manajemen menu dan kategori produk
 - Keranjang belanja dan proses pembayaran
-- Ekspor data transaksi ke Excel
+- Ekspor laporan harian dan bulanan ke PDF
 - Berbagi laporan via share sheet
 - Upload foto produk menggunakan kamera atau galeri
 
@@ -15,7 +15,7 @@ Aplikasi kasir (POS) untuk Kara Coffee, dibangun dengan Flutter dan Supabase.
 
 - **Flutter** — UI framework
 - **Supabase** — Backend (database, auth, storage)
-- **excel** — Generate laporan Excel
+- **pdf** — Laporan harian dan bulanan
 - **share_plus** — Berbagi file/laporan
 - **image_picker** — Upload foto produk
 

@@ -5,99 +5,14 @@ import '../../../models/cashier_daily_summary.dart';
 import '../../../models/order.dart';
 import '../../../models/transaction.dart';
 import '../../../services/daily_cash_service.dart';
-import '../../../services/order_service.dart';
-import '../../../services/transaction_service.dart';
+import '../../../services/finance_service.dart';
+import '../../../services/pdf_export_service.dart';
 import '../../../theme/app_theme.dart';
 import '../../../widgets/app_button.dart';
 import '../../../widgets/app_sheet_frame.dart';
-import 'product_sales_row.dart';
+import 'financial_report_sections.dart';
 import 'report_section_card.dart';
 import 'tutup_kas_sheet.dart';
-
-/// Data agregat untuk 1 hari bisnis. Dipakai oleh DailyReportModal.
-class DailyReportData {
-  final List<Order> orders;
-  final List<AppTransaction> transactions;
-  final CashierDailySummary drawer;
-
-  DailyReportData({required this.orders, required this.transactions, required this.drawer});
-
-  // ── RINGKASAN ──────────────────────────────────────────────────────────────
-
-  List<Order> get completedOrders =>
-      orders.where((o) => o.status == OrderStatus.completed).toList();
-
-  List<AppTransaction> get activeTransactions => transactions.where((t) => t.isActive).toList();
-
-  double get revenue => drawer.total;
-
-  int get transactionCount => drawer.completed;
-
-  int get itemsSold => drawer.itemsSold;
-
-  double get totalCost => completedOrders.fold(0, (s, o) => s + o.totalCost);
-
-  double get grossProfit => revenue - totalCost;
-
-  double get expenses => activeTransactions
-      .where((t) => t.type == TransactionType.expense)
-      .fold(0, (s, t) => s + t.amount);
-
-  double get netProfit => grossProfit - expenses;
-
-  // ── REKONSILIASI KAS ───────────────────────────────────────────────────────
-
-  double get salesCash => drawer.cash;
-
-  // ── SALDO QRIS ─────────────────────────────────────────────────────────────
-
-  double get salesQris => drawer.qris;
-
-  double get incomeQris => activeTransactions
-      .where((t) => t.type == TransactionType.income && t.paymentMethod == PaymentMethodTx.qris)
-      .fold(0, (s, t) => s + t.amount);
-
-  double get expenseQris => activeTransactions
-      .where((t) => t.type == TransactionType.expense && t.paymentMethod == PaymentMethodTx.qris)
-      .fold(0, (s, t) => s + t.amount);
-
-  double get qrisBalance => salesQris + incomeQris - expenseQris;
-
-  // ── PENJUALAN PER PRODUK ───────────────────────────────────────────────────
-
-  List<({String name, int qty, double omzet, double hpp, double profit})> get salesByProduct {
-    final map = <String, ({String name, int qty, double omzet, double hpp, double profit})>{};
-    for (final o in completedOrders) {
-      for (final item in o.items) {
-        final key = item.productName;
-        final existing = map[key];
-        if (existing != null) {
-          map[key] = (
-            name: existing.name,
-            qty: existing.qty + item.quantity,
-            omzet: existing.omzet + item.subtotal,
-            hpp: existing.hpp + item.costTotal,
-            profit: existing.profit + (item.subtotal - item.costTotal),
-          );
-        } else {
-          map[key] = (
-            name: item.productName,
-            qty: item.quantity,
-            omzet: item.subtotal,
-            hpp: item.costTotal,
-            profit: item.subtotal - item.costTotal,
-          );
-        }
-      }
-    }
-    final list = map.values.toList()..sort((a, b) => b.omzet.compareTo(a.omzet));
-    return list;
-  }
-}
-
-// =============================================================================
-// MODAL WIDGET
-// =============================================================================
 
 class DailyReportModal extends StatefulWidget {
   final DateTime businessDate;
@@ -109,9 +24,37 @@ class DailyReportModal extends StatefulWidget {
 }
 
 class _DailyReportModalState extends State<DailyReportModal> {
-  DailyReportData? _data;
+  PeriodStats? _stats;
+  CashierDailySummary? _drawer;
   bool _loading = true;
-  bool _showAllProducts = false;
+  bool _exporting = false;
+
+  Future<void> _export(PeriodStats stats, CashierDailySummary drawer) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final origin = Offset.zero & MediaQuery.sizeOf(context);
+      // PDF harian hanya menampilkan perubahan saldo, tanpa riwayat saldo awal.
+      await PdfExportService.export(
+        FinancialReport(stats, {}),
+        drawer: drawer,
+        shareOrigin: origin,
+      );
+    } catch (error) {
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Ekspor gagal'),
+            content: Text(error is StateError ? error.message : 'Periksa koneksi dan coba lagi.'),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup'))],
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   @override
   void initState() {
@@ -119,33 +62,32 @@ class _DailyReportModalState extends State<DailyReportModal> {
     _load();
   }
 
-  // Spinner hanya di load pertama; reload setelah tutup kas berjalan senyap.
   Future<void> _load() async {
-    if (_data == null && !_loading) setState(() => _loading = true);
+    if (!mounted) return;
+    if (!_loading) setState(() => _loading = true);
+    final date = widget.businessDate;
     try {
-      final (orders, transactions, drawer) = await (
-        OrderService.fetchByBusinessDate(widget.businessDate),
-        TransactionService.fetchByBusinessDate(widget.businessDate),
-        DailyCashService.summary(widget.businessDate),
+      final (stats, drawer) = await (
+        FinanceService.getPeriodStats(date, date),
+        DailyCashService.summary(date),
       ).wait;
       // Hindari memadukan omzet terbaru dan HPP lama jika pesanan baru saja selesai.
-      final completed = orders.where((o) => o.status == OrderStatus.completed);
-      if (completed.length != drawer.completed) {
+      if (stats.orderCount != drawer.completed ||
+          (stats.sales(PaymentMethodType.cash) - drawer.cash).abs() > 0.005 ||
+          (stats.sales(PaymentMethodType.qris) - drawer.qris).abs() > 0.005) {
         throw StateError('Pesanan berubah saat memuat laporan');
       }
       if (!mounted) return;
       setState(() {
-        _data = DailyReportData(
-          orders: orders,
-          transactions: transactions,
-          drawer: drawer,
-        );
+        _stats = stats;
+        _drawer = drawer;
         _loading = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _data = null;
+        _stats = null;
+        _drawer = null;
         _loading = false;
       });
     }
@@ -153,8 +95,10 @@ class _DailyReportModalState extends State<DailyReportModal> {
 
   @override
   Widget build(BuildContext context) {
-    final data = _data;
-    final finalized = data?.drawer.isFinalized == true;
+    final stats = _stats;
+    final products = stats?.salesByProduct ?? [];
+    final drawer = _drawer;
+    final finalized = drawer?.isFinalized == true;
     final today = DateUtils.isSameDay(widget.businessDate, todayBusinessDate());
     return DraggableScrollableSheet(
       expand: false,
@@ -191,22 +135,37 @@ class _DailyReportModalState extends State<DailyReportModal> {
                 children: [
                   if (_loading)
                     const ReportSectionCard(child: ReportLoadState('Memuat laporan…'))
-                  else if (data == null)
+                  else if (stats == null || drawer == null)
                     ReportSectionCard(
                       child: ReportLoadState('Gagal memuat laporan', onRetry: _load),
                     )
                   else ...[
-                    _DailySummary(data: data),
+                    _DailySummary(stats: stats),
                     const SizedBox(height: 16),
-                    _ProfitDetails(data: data),
+                    _ProfitDetails(stats: stats),
                     const SizedBox(height: 16),
-                    _PaymentDetails(data: data),
+                    _PaymentDetails(drawer: drawer),
                     const SizedBox(height: 16),
-                    _CashDetails(data: data),
+                    CashSummaryCard(
+                      title: 'Rekonsiliasi Kas',
+                      subtitle: 'Cocokkan dengan uang tunai di laci.',
+                      summary: drawer,
+                    ),
                     const SizedBox(height: 16),
-                    _QrisDetails(data: data),
-                    ..._productSection(data),
+                    _QrisDetails(flow: BalanceFlow(stats, 0, PaymentMethodTx.qris)),
+                    if (products.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      ProductSalesSection(products: products, daily: true),
+                    ],
                     const SizedBox(height: 20),
+                    AppButton(
+                      label: 'Ekspor PDF',
+                      prefixIcon: Icons.download_rounded,
+                      variant: AppButtonVariant.outline,
+                      isLoading: _exporting,
+                      onPressed: () => _export(stats, drawer),
+                    ),
+                    const SizedBox(height: 12),
                     AppButton(
                       label: finalized
                           ? 'Lihat Hasil Tutup Kas'
@@ -216,7 +175,15 @@ class _DailyReportModalState extends State<DailyReportModal> {
                       prefixIcon: finalized
                           ? Icons.receipt_long_outlined
                           : Icons.lock_outline_rounded,
-                      onPressed: _openTutupKas,
+                      onPressed: _exporting
+                          ? null
+                          : () => AppSheetFrame.show<void>(
+                              context,
+                              (_) => TutupKasSheet(
+                                businessDate: widget.businessDate,
+                                onFinalized: _load,
+                              ),
+                            ),
                     ),
                   ],
                 ],
@@ -227,62 +194,15 @@ class _DailyReportModalState extends State<DailyReportModal> {
       ),
     );
   }
-
-  List<Widget> _productSection(DailyReportData data) {
-    final products = data.salesByProduct;
-    if (products.isEmpty) return const [];
-    final shown = _showAllProducts ? products : products.take(5);
-    return [
-      const SizedBox(height: 16),
-      ReportSectionCard(
-        icon: Icons.shopping_bag_outlined,
-        title: 'Produk Terlaris',
-        subtitle: 'Diurutkan dari penjualan terbesar',
-        child: Column(
-          children: [
-            for (final (i, p) in shown.indexed) ...[
-              if (i > 0) const Divider(height: 24),
-              ProductSalesRow(
-                rank: i + 1,
-                name: p.name,
-                qty: p.qty,
-                omzet: p.omzet,
-                hpp: p.hpp,
-                profit: p.profit,
-              ),
-            ],
-            if (products.length > 5) ...[
-              const Divider(height: 16),
-              ReportListToggle(
-                expanded: _showAllProducts,
-                label: '${products.length} produk',
-                onPressed: () => setState(() => _showAllProducts = !_showAllProducts),
-              ),
-            ],
-          ],
-        ),
-      ),
-    ];
-  }
-
-  void _openTutupKas() {
-    final d = _data;
-    if (d == null) return;
-    AppSheetFrame.show<void>(
-      context,
-      (_) => TutupKasSheet(businessDate: widget.businessDate, onFinalized: _load),
-    );
-  }
 }
 
 class _DailySummary extends StatelessWidget {
-  final DailyReportData data;
-  const _DailySummary({required this.data});
+  final PeriodStats stats;
+  const _DailySummary({required this.stats});
 
   @override
   Widget build(BuildContext context) {
-    final net = data.netProfit;
-    final profit = net >= 0;
+    final profit = stats.grossProfit >= 0;
     final color = profit ? AppColors.success : AppColors.danger;
     return ReportSectionCard(
       child: Column(
@@ -305,7 +225,7 @@ class _DailySummary extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  profit ? 'Laba Bersih Harian' : 'Rugi Bersih Harian',
+                  profit ? 'Laba Kotor Harian' : 'Rugi Kotor Harian',
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -313,13 +233,13 @@ class _DailySummary extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            reportIdr(net),
+            reportIdr(stats.grossProfit),
             style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: color),
           ),
           const Divider(height: 24),
-          ReportInfoRow('Omzet', reportIdr(data.revenue)),
-          ReportInfoRow('Pesanan', '${data.transactionCount}'),
-          ReportInfoRow('Item terjual', '${data.itemsSold}'),
+          ReportInfoRow('Omzet', reportIdr(stats.revenue)),
+          ReportInfoRow('Pesanan', '${stats.orderCount}'),
+          ReportInfoRow('Item terjual', '${stats.itemsSold}'),
         ],
       ),
     );
@@ -327,32 +247,25 @@ class _DailySummary extends StatelessWidget {
 }
 
 class _ProfitDetails extends StatelessWidget {
-  final DailyReportData data;
-  const _ProfitDetails({required this.data});
+  final PeriodStats stats;
+  const _ProfitDetails({required this.stats});
 
   @override
   Widget build(BuildContext context) {
     return ReportSectionCard(
       icon: Icons.calculate_outlined,
       title: 'Rincian Laba',
-      subtitle: 'Penjualan dikurangi HPP dan biaya operasional.',
+      subtitle: 'Penjualan setelah diskon dikurangi HPP.',
       child: Column(
         children: [
-          ReportInfoRow('Total penjualan', reportIdr(data.revenue)),
-          ReportInfoRow('Modal bahan (HPP)', '-${reportIdr(data.totalCost)}'),
-          const Divider(height: 20),
-          ReportInfoRow('Laba kotor', reportIdr(data.grossProfit)),
-          ReportInfoRow(
-            'Biaya operasional',
-            '-${reportIdr(data.expenses)}',
-            color: AppColors.danger,
-          ),
+          ReportInfoRow('Total penjualan', reportIdr(stats.revenue)),
+          ReportInfoRow('Modal bahan (HPP)', '-${reportIdr(stats.totalCost)}'),
           const Divider(height: 20),
           ReportInfoRow(
-            'Laba bersih',
-            reportIdr(data.netProfit),
+            'Laba kotor',
+            reportIdr(stats.grossProfit),
             highlight: true,
-            color: data.netProfit < 0 ? AppColors.danger : null,
+            color: stats.grossProfit < 0 ? AppColors.danger : null,
           ),
         ],
       ),
@@ -361,8 +274,8 @@ class _ProfitDetails extends StatelessWidget {
 }
 
 class _PaymentDetails extends StatelessWidget {
-  final DailyReportData data;
-  const _PaymentDetails({required this.data});
+  final CashierDailySummary drawer;
+  const _PaymentDetails({required this.drawer});
 
   @override
   Widget build(BuildContext context) {
@@ -371,33 +284,19 @@ class _PaymentDetails extends StatelessWidget {
       title: 'Penjualan per Metode Pembayaran',
       child: Column(
         children: [
-          ReportInfoRow('Tunai', reportIdr(data.salesCash), icon: PaymentMethodTx.cash.icon),
-          ReportInfoRow('QRIS', reportIdr(data.salesQris), icon: PaymentMethodTx.qris.icon),
+          ReportInfoRow('Tunai', reportIdr(drawer.cash), icon: PaymentMethodTx.cash.icon),
+          ReportInfoRow('QRIS', reportIdr(drawer.qris), icon: PaymentMethodTx.qris.icon),
           const Divider(height: 20),
-          ReportInfoRow('Total penjualan', reportIdr(data.revenue), highlight: true),
+          ReportInfoRow('Total penjualan', reportIdr(drawer.total), highlight: true),
         ],
       ),
     );
   }
 }
 
-class _CashDetails extends StatelessWidget {
-  final DailyReportData data;
-  const _CashDetails({required this.data});
-
-  @override
-  Widget build(BuildContext context) {
-    return CashSummaryCard(
-      title: 'Rekonsiliasi Kas',
-      subtitle: 'Cocokkan dengan uang tunai di laci.',
-      summary: data.drawer,
-    );
-  }
-}
-
 class _QrisDetails extends StatelessWidget {
-  final DailyReportData data;
-  const _QrisDetails({required this.data});
+  final BalanceFlow flow;
+  const _QrisDetails({required this.flow});
 
   @override
   Widget build(BuildContext context) {
@@ -406,11 +305,13 @@ class _QrisDetails extends StatelessWidget {
       title: 'Saldo QRIS Harian',
       child: Column(
         children: [
-          ReportInfoRow('Penjualan QRIS', '+${reportIdr(data.salesQris)}'),
-          ReportInfoRow('Pemasukan lain QRIS', '+${reportIdr(data.incomeQris)}'),
-          ReportInfoRow('Pengeluaran QRIS', '-${reportIdr(data.expenseQris)}'),
+          ReportInfoRow('Penjualan QRIS', '+${reportIdr(flow.sales)}'),
+          ReportInfoRow('Pemasukan lain QRIS', '+${reportIdr(flow.income)}'),
+          ReportInfoRow('Pengeluaran QRIS', '-${reportIdr(flow.expenses)}'),
+          if (flow.withdrawals > 0)
+            ReportInfoRow('Penarikan owner', '-${reportIdr(flow.withdrawals)}'),
           const Divider(height: 20),
-          ReportInfoRow('Saldo QRIS', reportIdr(data.qrisBalance), highlight: true),
+          ReportInfoRow('Perubahan saldo', reportIdr(flow.change), highlight: true),
         ],
       ),
     );

@@ -13,7 +13,7 @@ void main() {
     expect(ThousandSeparatorFormatter.format('-125000'), '-125.000');
   });
 
-  testWidgets('Metode transaksi baru hanya Tunai dan QRIS', (tester) async {
+  testWidgets('Metode transaksi baru hanya Tunai dan QRIS / GoPay', (tester) async {
     var method = PaymentMethodTx.cash;
     await tester.pumpWidget(
       MaterialApp(
@@ -28,7 +28,7 @@ void main() {
       ),
     );
     expect(find.text('Bank'), findsNothing);
-    await tester.tap(find.text('QRIS'));
+    await tester.tap(find.text('QRIS / GoPay'));
     await tester.pumpAndSettle();
     expect(method, PaymentMethodTx.qris);
     await tester.tap(find.text('Tunai'));

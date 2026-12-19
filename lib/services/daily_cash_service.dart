@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/cashier_daily_summary.dart';
 import '../models/daily_cash_record.dart';
+import 'business_query.dart';
 
 class DailyCashService {
   DailyCashService._();
@@ -26,6 +27,24 @@ class DailyCashService {
         .eq('business_date', _dateOnly(day))
         .maybeSingle();
     return data == null ? null : DailyCashRecord.fromJson(data);
+  }
+
+  static Future<List<DailyCashRecord>> finalizedForPeriod(
+    DateTime from,
+    DateTime to, {
+    CashierDailySummary? drawer,
+  }) async {
+    final records = await fetchBusinessRows(
+      table: 'daily_cash_records',
+      from: from,
+      to: to,
+      filters: {'is_finalized': true},
+      parse: DailyCashRecord.fromJson,
+    );
+    if (drawer != null && drawer.isFinalized != records.isNotEmpty) {
+      throw StateError('Status tutup kas berubah. Buka ulang laporan.');
+    }
+    return records..sort((a, b) => a.businessDate.compareTo(b.businessDate));
   }
 
   static Future<void> finalize({

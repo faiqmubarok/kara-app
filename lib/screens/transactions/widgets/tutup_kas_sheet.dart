@@ -276,23 +276,45 @@ class CashSummaryCard extends StatelessWidget {
       icon: Icons.point_of_sale_outlined,
       title: title,
       subtitle: subtitle,
-      child: Column(
-        children: [
-          ReportInfoRow('Kas awal', reportIdr(summary.openingCash)),
-          ReportInfoRow('Penjualan tunai', '+${reportIdr(summary.cash)}'),
-          const Divider(height: 20),
-          ReportInfoRow('Kas seharusnya', reportIdr(summary.expectedCash), highlight: true),
-          if (summary.isFinalized &&
-              (summary.openingCash + summary.cash - summary.expectedCash).abs() > 0.005)
-            const Text(
-              'Kas seharusnya mengikuti hasil finalisasi lama, yang bisa mencakup transaksi owner.',
-            ),
-          if (summary.previousUnclosed)
-            const Text('Ada hari sebelumnya yang belum ditutup. Periksa kembali kas awal.'),
-          if (summary.processing > 0)
-            Text('${summary.processing} pesanan masih diproses. Selesaikan sebelum tutup kas.'),
-        ],
-      ),
+     child: Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+  ReportInfoRow('Kas awal', reportIdr(summary.openingCash)),
+  ReportInfoRow('Penjualan tunai', '+${reportIdr(summary.cash)}'),
+  const Divider(height: 20),
+  ReportInfoRow(
+    'Kas seharusnya',
+    reportIdr(summary.expectedCash),
+    highlight: true,
+  ),
+
+  if (summary.isFinalized &&
+      (summary.openingCash + summary.cash - summary.expectedCash).abs() > 0.005) ...[
+    const SizedBox(height: 8),
+    const Text(
+      'Kas seharusnya mengikuti hasil finalisasi lama, yang bisa mencakup transaksi owner.',
+      style: TextStyle(fontSize: 13),
+    ),
+  ],
+
+  if (summary.previousUnclosed) ...[
+    const SizedBox(height: 8),
+    const Text(
+      'Ada hari sebelumnya yang belum ditutup. Periksa kembali kas awal.',
+      style: TextStyle(fontSize: 13),
+      textAlign: TextAlign.left,
+    ),
+  ],
+
+  if (summary.processing > 0) ...[
+    const SizedBox(height: 8),
+    Text(
+      '${summary.processing} pesanan masih diproses. Selesaikan sebelum tutup kas.',
+      style: const TextStyle(fontSize: 13),
+    ),
+  ],
+],
+),
     );
   }
 }

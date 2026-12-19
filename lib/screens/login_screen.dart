@@ -188,7 +188,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Center(child: KaraLogo(width: compact ? 152 : 192)),
+                        Center(child: KaraLogo(width: compact ? 112 : 136)),
                         SizedBox(height: compact ? 24 : 40),
                         _buildHeader(),
                         SizedBox(height: compact ? 20 : 28),

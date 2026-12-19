@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../helpers/date_helper.dart';
+
 // ─── Enums ────────────────────────────────────────────────────────────────────
 
 enum OrderStatus { processing, completed, cancelled }
@@ -123,6 +125,8 @@ class Order {
 
   /// Tanggal bisnis WIB (cut-off 06:00). Nullable untuk kompatibilitas data lama.
   final DateTime? businessDate;
+
+  DateTime get salesDate => businessDate ?? getBusinessDate(createdAt.toUtc());
 
   const Order({
     required this.id,

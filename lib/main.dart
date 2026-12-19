@@ -73,7 +73,7 @@ class _KaraAppState extends State<KaraApp> {
       child: CartScope(
         notifier: _cart,
         child: MaterialApp(
-          title: 'Kara Coffee',
+          title: 'Kara Pos',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
           localizationsDelegates: const [

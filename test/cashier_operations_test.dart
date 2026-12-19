@@ -8,6 +8,8 @@ import 'package:kara_app/helpers/date_helper.dart';
 import 'package:kara_app/models/product.dart';
 import 'package:kara_app/models/product_badge.dart';
 import 'package:kara_app/screens/orders/orders_screen.dart';
+import 'package:kara_app/screens/transactions/transactions_screen.dart';
+import 'package:kara_app/screens/transactions/widgets/period_bar.dart';
 import 'package:kara_app/screens/transactions/widgets/tutup_kas_sheet.dart';
 import 'package:kara_app/widgets/app_button.dart';
 import 'package:kara_app/widgets/app_sheet_frame.dart';
@@ -21,6 +23,9 @@ class _Storage extends Fake implements GotrueAsyncStorage {
 
 void main() {
   final day = todayBusinessDate();
+  final lastMonth = DateTime(day.year, day.month, 0);
+  final previousDate = lastMonth.toIso8601String().split('T').first;
+  var ownerHistory = false;
   final date = day.toIso8601String().split('T').first;
   final requests = <http.Request>[];
   var closed = false;
@@ -46,7 +51,37 @@ void main() {
           headers: {'content-type': 'application/json'},
         );
         switch (request.url.pathSegments.last) {
+          case 'transactions':
+            if (!ownerHistory) throw StateError('Kasir tidak perlu membaca transaksi owner');
+            if (request.method == 'POST') {
+              return json({
+                ...jsonDecode(request.body) as Map<String, dynamic>,
+                'id': 'new',
+                'created_at': date,
+                'updated_at': date,
+              });
+            }
+            if (request.url.queryParameters['select'] == 'business_date') {
+              return json([
+                {'business_date': previousDate},
+              ]);
+            }
+            return json([
+              if (request.url.queryParametersAll['business_date']!.contains('lte.$previousDate'))
+                {
+                  'id': 'expense',
+                  'transaction_type': 'expense',
+                  'description': 'Belanja susu',
+                  'amount': 45000,
+                  'payment_method': 'cash',
+                  'business_date': previousDate,
+                  'transaction_date': previousDate,
+                  'created_at': previousDate,
+                  'updated_at': previousDate,
+                },
+            ]);
           case 'orders':
+            if (ownerHistory) return json([]);
             if (request.method == 'PATCH') status = jsonDecode(request.body)['status'];
             final order = {
               'id': 'abc',
@@ -66,6 +101,22 @@ void main() {
             final filter = request.url.queryParameters['status'];
             return json([if (filter == null || filter == 'eq.$status') order]);
           case 'get_cashier_daily_summary':
+            if (ownerHistory) {
+              return json({
+                'business_date': previousDate,
+                'is_today': false,
+                'is_finalized': false,
+                'previous_unclosed': false,
+                'completed_count': 0,
+                'processing_count': 0,
+                'cancelled_count': 0,
+                'cash_sales': 0,
+                'qris_sales': 0,
+                'opening_cash': 100000,
+                'expected_cash': 100000,
+                'products': [],
+              });
+            }
             return json({
               'business_date': date,
               'is_today': true,
@@ -95,6 +146,7 @@ void main() {
   tearDownAll(() => Supabase.instance.dispose());
   setUp(() {
     requests.clear();
+    ownerHistory = false;
     closed = false;
     status = 'processing';
   });
@@ -119,6 +171,15 @@ void main() {
     final label = find.text(text).last;
     await tester.ensureVisible(label);
     await tester.tap(label);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> scrollTo(WidgetTester tester, String text) async {
+    await tester.dragUntilVisible(
+      find.text(text),
+      find.byType(ListView).last,
+      const Offset(0, -180),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -147,6 +208,28 @@ void main() {
     expect(find.text('Siska'), findsOneWidget);
   });
 
+  testWidgets('Kasir berpindah hari dan laporan tetap dapat dibuka saat filter kosong', (
+    tester,
+  ) async {
+    await screen(tester, const OrdersScreen());
+    await tester.tap(find.byTooltip('Hari sebelumnya'));
+    await tester.pumpAndSettle();
+    final yesterday = DateTime(day.year, day.month, day.day - 1).toIso8601String().split('T').first;
+    expect(
+      requests.last.url.queryParametersAll['business_date'],
+      unorderedEquals(['gte.$yesterday', 'lte.$yesterday']),
+    );
+    expect(find.text('Kemarin'), findsOneWidget);
+    await tap(tester, 'Hari ini');
+    await tap(tester, 'Dibatalkan');
+    expect(find.text('Tidak ada pesanan dibatalkan'), findsOneWidget);
+    await tap(tester, 'Laporan');
+    expect(jsonDecode(requests.last.body)['p_date'], date);
+    expect(find.text('Rp 1.000.000'), findsOneWidget);
+    expect(find.text('Ekspor PDF'), findsNothing);
+    expect(find.byTooltip('Ekspor Excel'), findsNothing);
+  });
+
   testWidgets('Cek kas sementara, nominal kosong, kurang, pas, lebih dan tutup di perangkat lain', (
     tester,
   ) async {
@@ -172,6 +255,94 @@ void main() {
       requests.map((r) => r.url.pathSegments.last),
       everyElement(isIn(['orders', 'get_cashier_daily_summary'])),
     );
+  });
+
+  testWidgets('Filter bulan bersama, ekspor khusus Keuangan dan saldo bulan kosong', (
+    tester,
+  ) async {
+    ownerHistory = true;
+    await screen(tester, const TransactionsScreen(), scale: 1.2);
+    expect(find.text('Belum ada transaksi bulan ini'), findsOneWidget);
+    await tap(tester, 'Lihat ${monthLabel(lastMonth.year, lastMonth.month)}');
+    expect(find.text('Belanja susu'), findsNothing);
+    await tap(tester, formatBusinessDate(lastMonth));
+    expect(find.text('Belanja susu'), findsOneWidget);
+    expect(find.byIcon(Icons.download_rounded), findsNothing);
+    await tap(tester, 'Keuangan');
+    expect(find.byType(TransactionDateField), findsOneWidget);
+    expect(find.byIcon(Icons.download_rounded), findsOneWidget);
+    expect(
+      find.byTooltip('Ekspor PDF • ${monthLabel(lastMonth.year, lastMonth.month)}'),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Ekspor Excel'), findsNothing);
+    expect(find.text('Statistik Periode'), findsOneWidget);
+    expect(find.text('Detail Pesanan'), findsNothing);
+    await scrollTo(tester, 'Pengeluaran Terbesar');
+    expect(find.text('Pengeluaran Terbesar'), findsOneWidget);
+    expect(find.text('Belanja susu'), findsOneWidget);
+    await scrollTo(tester, 'Posisi Uang Saat Ini');
+    expect(find.text('Posisi Uang Saat Ini'), findsOneWidget);
+    expect(requests.last.url.queryParametersAll['business_date'], ['lte.$date']);
+    await tap(tester, monthLabel(lastMonth.year, lastMonth.month));
+    await tap(tester, 'Kembali ke bulan ini');
+    await scrollTo(tester, 'Belum ada pengeluaran');
+    expect(find.text('Belum ada pengeluaran'), findsOneWidget);
+    await scrollTo(tester, 'Total uang');
+    expect(find.text('Rekapitulasi Saldo'), findsNothing);
+    expect(find.text('-Rp 45.000'), findsWidgets);
+    await tap(tester, 'Transaksi');
+    expect(find.text('Belum ada transaksi bulan ini'), findsOneWidget);
+  });
+
+  testWidgets('Laporan harian ringkas, riwayat saldo hanya diperlukan saat ekspor', (tester) async {
+    ownerHistory = true;
+    await screen(tester, const TransactionsScreen(), scale: 1);
+    await tap(tester, 'Lihat ${monthLabel(lastMonth.year, lastMonth.month)}');
+    requests.clear();
+    await tap(tester, 'Laporan');
+    expect(find.text('Laba Kotor Harian'), findsOneWidget);
+    expect(find.text('Rincian Laba'), findsOneWidget);
+    await scrollTo(tester, 'Penjualan per Metode Pembayaran');
+    expect(find.text('Penjualan per Metode Pembayaran'), findsOneWidget);
+    await scrollTo(tester, 'Saldo QRIS Harian');
+    expect(find.text('Saldo QRIS Harian'), findsOneWidget);
+    await scrollTo(tester, 'Tutup Kas');
+    expect(find.text('Ekspor PDF'), findsOneWidget);
+    expect(find.byTooltip('Ekspor Excel'), findsNothing);
+    expect(find.text('Tutup Kas'), findsOneWidget);
+    expect(find.text('Rekapitulasi Saldo'), findsNothing);
+    expect(find.text('Belanja susu'), findsNothing);
+    expect(requests.where((r) => r.url.queryParameters.containsKey('deleted_at')), isEmpty);
+  });
+
+  testWidgets('Isi cepat bisa diedit dan disimpan ke skema transaksi lama', (tester) async {
+    ownerHistory = true;
+    await screen(tester, const TransactionsScreen(), scale: 1);
+    for (final (label, shortcut, type) in [
+      ('Pemasukan', 'Modal Awal', 'income'),
+      ('Pengeluaran', 'Bahan Baku', 'expense'),
+    ]) {
+      await tester.tap(find.byTooltip('Tambah transaksi'));
+      await tester.pumpAndSettle();
+      await tap(tester, label);
+      expect(find.text('Kategori'), findsNothing);
+      await tester.enterText(find.byType(TextField).first, '25000');
+      await tap(tester, shortcut);
+      final description = find.byType(TextField).last;
+      expect(tester.widget<TextField>(description).controller!.text, shortcut);
+      await tester.enterText(description, '$shortcut toko');
+      await tap(tester, 'QRIS / GoPay');
+      await tap(tester, 'Simpan');
+      final post = requests.lastWhere((r) => r.method == 'POST');
+      final body = jsonDecode(post.body);
+      expect(body['description'], '$shortcut toko');
+      expect(body['transaction_type'], type);
+      expect(body['amount'], 25000);
+      expect(body['payment_method'], 'qris');
+      expect(body.containsKey('category'), isFalse);
+    }
+    expect(requests.where((r) => r.url.queryParameters['select'] == 'description'), isEmpty);
   });
 
   testWidgets('Owner mengubah float, verifikasi setoran bersih dan parameter finalisasi', (

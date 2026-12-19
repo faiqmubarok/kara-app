@@ -1,9 +1,9 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../helpers/date_helper.dart';
 import '../models/cart_item.dart';
 import '../models/order.dart';
 import '../models/promo.dart';
+import 'business_query.dart';
 import 'product_badge_service.dart';
 
 class BusinessDayClosed implements Exception {
@@ -156,45 +156,23 @@ class OrderService {
 
   // ── Fetch orders ──────────────────────────────────────────────────────────
 
-  static Future<List<Order>> fetchByMonth(int year, int month, {OrderStatus? status}) async {
-    final from = '$year-${month.toString().padLeft(2, '0')}-01';
-    final lastDay = DateTime(year, month + 1, 0).day;
-    final to = '$year-${month.toString().padLeft(2, '0')}-${lastDay.toString().padLeft(2, '0')}';
-
-    const pageSize = 500;
-    final orders = <Order>[];
-    while (true) {
-      var query = _sb.from('orders').select().gte('business_date', from).lte('business_date', to);
-      if (status != null) query = query.eq('status', status.name);
-      final data = await query.order('created_at', ascending: false).order('id')
-          .range(orders.length, orders.length + pageSize - 1);
-      orders.addAll(data.map(Order.fromJson));
-      if (data.length < pageSize) break;
-    }
-
-    return orders;
-  }
+  static Future<List<Order>> fetchByDateRange(DateTime from, DateTime to, {OrderStatus? status}) =>
+      fetchBusinessRows(
+        table: 'orders',
+        from: from,
+        to: to,
+        filters: {if (status != null) 'status': status.name},
+        parse: Order.fromJson,
+      );
 
   // ── Fetch by business date (untuk laporan harian) ────────────────────────
 
   /// Ambil semua order dalam 1 hari bisnis. Status bisa difilter.
-  static Future<List<Order>> fetchByBusinessDate(
-    DateTime businessDate, {
-    OrderStatus? status,
-  }) async {
-    final dateStr = _dateOnly(businessDate);
-    final data = await _sb
-        .from('orders')
-        .select()
-        .eq('business_date', dateStr)
-        .order('created_at', ascending: false);
+  static Future<List<Order>> fetchByBusinessDate(DateTime businessDate, {OrderStatus? status}) =>
+      fetchByDateRange(businessDate, businessDate, status: status);
 
-    var orders = (data as List).map((e) => Order.fromJson(e)).toList();
-    if (status != null) {
-      orders = orders.where((o) => o.status == status).toList();
-    }
-    return orders;
-  }
+  static Future<DateTime?> pendingBefore(DateTime date) =>
+      previousActivity('orders', date, status: OrderStatus.processing.name);
 
   // ── Update status ─────────────────────────────────────────────────────────
 
@@ -224,7 +202,7 @@ class OrderService {
   }
 
   // ── Expenses (LEGACY — tabel expenses_legacy setelah migration) ──────────
-  // Setelah migration Fase 1, gunakan TransactionService.fetchByBusinessMonth()
+  // Setelah migration Fase 1, gunakan TransactionService.fetchByDateRange()
   // Method ini dipertahankan sementara agar screen lama tidak langsung break.
 
   static Future<List<Expense>> fetchExpenses(int year, int month) async {
@@ -344,81 +322,6 @@ class OrderService {
     }
   }
 
-  // ── Report summary ────────────────────────────────────────────────────────
-
-  static Future<FinancialSummary> getMonthSummary(int year, int month) async {
-    final results = await Future.wait([
-      fetchByMonth(year, month, status: OrderStatus.completed),
-      fetchExpenses(year, month),
-      fetchIncomes(year, month),
-    ]);
-
-    final orders = results[0] as List<Order>;
-    final expenses = results[1] as List<Expense>;
-    final incomes = results[2] as List<Income>;
-
-    return FinancialSummary(
-      year: year,
-      month: month,
-      orders: orders,
-      expenses: expenses,
-      incomes: incomes,
-    );
-  }
-
-  // ── All-time summary (untuk tab keuangan admin) ──────────────────────────
-
-  /// Ambil semua bulan yang punya order, lalu hitung summary per bulan.
-  /// Dipakai di tab Keuangan admin yang menampilkan keseluruhan data.
-  static Future<List<FinancialSummary>> getAllSummaries() async {
-    // Ambil business_date order yang ada, group by year-month
-    final data = await _sb
-        .from('orders')
-        .select('business_date')
-        .order('business_date', ascending: false);
-
-    final seen = <String>{};
-    final months = <(int, int)>[];
-    for (final row in (data as List)) {
-      final raw = row['business_date'] as String?;
-      if (raw == null) continue;
-      final d = DateTime.parse(raw);
-      final key = '${d.year}-${d.month}';
-      if (seen.add(key)) months.add((d.year, d.month));
-    }
-
-    if (months.isEmpty) return [];
-
-    return Future.wait(months.map((m) => getMonthSummary(m.$1, m.$2)));
-  }
-
-  /// Ambil bulan-bulan yang punya data (order/expense/income) —
-  /// untuk membangun dropdown select bulan.
-  static Future<List<(int year, int month)>> fetchAvailableMonths() async {
-    final data = await _sb
-        .from('orders')
-        .select('business_date')
-        .order('business_date', ascending: false);
-
-    final seen = <String>{};
-    final months = <(int, int)>[];
-
-    // Selalu masukkan bulan ini
-    final now = todayBusinessDate();
-    seen.add('${now.year}-${now.month}');
-    months.add((now.year, now.month));
-
-    for (final row in (data as List)) {
-      final raw = row['business_date'] as String?;
-      if (raw == null) continue;
-      final d = DateTime.parse(raw);
-      final key = '${d.year}-${d.month}';
-      if (seen.add(key)) months.add((d.year, d.month));
-    }
-
-    return months;
-  }
-
   static String _generateOrderNumber() {
     final now = DateTime.now();
     final date =
@@ -426,45 +329,4 @@ class OrderService {
     final time = '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
     return '#$date-$time';
   }
-
-  static String _dateOnly(DateTime dt) =>
-      '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
-}
-
-// ─── Financial Summary ────────────────────────────────────────────────────────
-
-class FinancialSummary {
-  final int year;
-  final int month;
-  final List<Order> orders;
-  final List<Expense> expenses;
-  final List<Income> incomes;
-
-  const FinancialSummary({
-    required this.year,
-    required this.month,
-    required this.orders,
-    required this.expenses,
-    required this.incomes,
-  });
-
-  int get orderCount => orders.length;
-
-  double get revenue => orders.fold(0, (s, o) => s + o.total);
-
-  double get totalCost => orders.fold(0, (s, o) => s + o.totalCost);
-
-  double get grossProfit => revenue - totalCost;
-
-  double get grossMargin => revenue > 0 ? (grossProfit / revenue) * 100 : 0;
-
-  double get totalExpenses => expenses.fold(0, (s, e) => s + e.amount);
-
-  double get totalOtherIncomes => incomes.fold(0, (s, i) => s + i.amount);
-
-  double get netProfit => grossProfit - totalExpenses + totalOtherIncomes;
-
-  double get cashBalance => revenue + totalOtherIncomes - totalExpenses;
-
-  double get avgOrderValue => orderCount > 0 ? revenue / orderCount : 0;
 }
