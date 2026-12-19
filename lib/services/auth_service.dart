@@ -129,33 +129,57 @@ class AuthService {
   /// Upload foto profil (bytes) ke Supabase Storage bucket "avatars".
   /// Simpan URL publik ke user_metadata.avatar_url.
   static Future<AppUser> uploadAvatarBytes(List<int> bytes, String ext) async {
-    final userId = currentSession?.user.id;
-    if (userId == null) throw const AuthException('Tidak ada sesi aktif.');
+    final user = currentSession?.user;
+    if (user == null) throw const AuthException('Tidak ada sesi aktif.');
+    final previousUrl = user.userMetadata?['avatar_url'];
+    final bucket = _sb.storage.from('avatars');
+    final isPng = ext == 'png';
+    // Objek baru tidak butuh izin menimpa file dan tidak memakai cache foto lama.
+    final version = DateTime.now().microsecondsSinceEpoch;
+    final path = '${user.id}.$version.${isPng ? 'png' : 'jpg'}';
+    await bucket.uploadBinary(
+      path,
+      bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+      fileOptions: FileOptions(contentType: isPng ? 'image/png' : 'image/jpeg'),
+    );
 
-    final contentType = ext == 'png' ? 'image/png' : 'image/jpeg';
-    final storagePath = '$userId.$ext';
-    final uint8bytes = Uint8List.fromList(bytes);
-
-    await _sb.storage.from('avatars').uploadBinary(
-          storagePath,
-          uint8bytes,
-          fileOptions: FileOptions(contentType: contentType, upsert: true),
-        );
-
-    // Tambah cache-buster supaya URL tidak di-cache browser
-    final baseUrl =
-        _sb.storage.from('avatars').getPublicUrl(storagePath);
-    final avatarUrl =
-        '$baseUrl?t=${DateTime.now().millisecondsSinceEpoch}';
-
-    final current = Map<String, dynamic>.from(
-        currentSession?.user.userMetadata ?? {});
-    current['avatar_url'] = avatarUrl;
-
-    final res = await _sb.auth.updateUser(UserAttributes(data: current));
+    if (currentSession?.user.id != user.id) {
+      throw const AuthException('Sesi berubah. Silakan masuk kembali.');
+    }
+    final avatarUrl = bucket.getPublicUrl(path);
+    final UserResponse res;
+    try {
+      res = await _sb.auth.updateUser(UserAttributes(data: {'avatar_url': avatarUrl}));
+    } on AuthException catch (e) {
+      // Bersihkan hanya jika ditolak, bukan saat hasil simpan belum pasti (mis. timeout).
+      if (const {'400', '401', '403', '422'}.contains(e.statusCode)) {
+        unawaited(_removeUnusedAvatar(user.id, avatarUrl));
+      }
+      rethrow;
+    }
     final u = res.user;
-    if (u == null) throw const AuthException('Gagal menyimpan avatar.');
+    if (u == null || u.userMetadata?['avatar_url'] != avatarUrl) {
+      throw const AuthException('Gagal menyimpan foto profil.');
+    }
+    if (previousUrl is String && previousUrl != avatarUrl) {
+      unawaited(_removeUnusedAvatar(user.id, previousUrl));
+    }
     return _fetchProfile(u.id, u.email ?? '', u.userMetadata);
+  }
+
+  static Future<void> _removeUnusedAvatar(String userId, String url) async {
+    if (currentSession?.user.id != userId) return;
+    final bucket = _sb.storage.from('avatars');
+    // Hanya terima nama avatar milik akun ini, termasuk format lama <id>.jpg?t=...
+    final baseUrl = url.split('?').first;
+    final path = baseUrl.split('/').last;
+    final ownAvatar = RegExp('^${RegExp.escape(userId)}' r'(\.[0-9]+)?\.(jpg|png)$');
+    if (!ownAvatar.hasMatch(path) || baseUrl != bucket.getPublicUrl(path)) return;
+    try {
+      await bucket.remove([path]);
+    } catch (_) {
+      // Izin hapus di bucket tidak menentukan keberhasilan penyimpanan profil.
+    }
   }
 
   // ── Password ──────────────────────────────────────────────────────────────

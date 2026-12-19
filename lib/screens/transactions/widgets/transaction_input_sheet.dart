@@ -127,6 +127,51 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
     if (_error != null) setState(() => _error = null);
   }
 
+  /// Shortcut deskripsi: satu baris scroll horizontal, chip outline berbentuk pill.
+  /// Chip yang cocok dengan isi deskripsi saat ini ikut warna tipe transaksi.
+  Widget _buildShortcuts() {
+    final scheme = Theme.of(context).colorScheme;
+    final type = widget.type;
+
+    return TextFieldTapRegion(
+      child: SizedBox(
+        height: 34,
+        child: ListenableBuilder(
+          listenable: _descCtrl,
+          builder: (context, _) => ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _shortcuts.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final text = _shortcuts[i];
+              final active = _descCtrl.text.trim() == text;
+
+              return ActionChip(
+                label: Text(text),
+                labelStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  color: active ? type.color : scheme.onSurface.withOpacity(0.7),
+                ),
+                backgroundColor: active
+                    ? type.color.withOpacity(0.14)
+                    : scheme.onSurface.withOpacity(0.06),
+                side: BorderSide.none,
+                shape: const StadiumBorder(),
+                elevation: 0,
+                pressElevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                onPressed: _saving ? null : () => _fillDescription(text),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final type = widget.type;
@@ -164,21 +209,8 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
             hint: 'Masukkan deskripsi',
           ),
           if (_shortcuts.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            TextFieldTapRegion(
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  for (final text in _shortcuts)
-                    ActionChip(
-                      label: Text(text),
-                      labelStyle: const TextStyle(fontSize: 12),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _saving ? null : () => _fillDescription(text),
-                    ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 10),
+            _buildShortcuts(),
           ],
           const SizedBox(height: 16),
           const Text(

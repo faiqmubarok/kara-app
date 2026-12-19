@@ -6,6 +6,7 @@ import '../../../models/timeline_entry.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ui_extensions.dart';
 import '../../../widgets/app_badge.dart';
+import '../../../widgets/app_skeleton.dart';
 import 'report_section_card.dart';
 
 class TransactionEntryTile extends StatelessWidget {
@@ -47,6 +48,59 @@ class TransactionEntryTile extends StatelessWidget {
 // =============================================================================
 // ENTRY TILE — satu widget untuk order & transaksi (sebelumnya 2 duplikat)
 // =============================================================================
+
+class EntryListSkeleton extends StatelessWidget {
+  const EntryListSkeleton({super.key, this.orders = false});
+
+  final bool orders;
+
+  @override
+  Widget build(BuildContext context) => AppSkeleton(
+    label: orders ? 'Memuat pesanan' : 'Memuat transaksi',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!orders)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 7,
+                    children: [SkeletonLine(0.72, height: 15), SkeletonLine(0.42)],
+                  ),
+                ),
+                SkeletonBlock(width: 88, height: 28, radius: 14),
+              ],
+            ),
+          ),
+        for (var i = 0; i < 6; i++)
+          SkeletonTile(
+            leadingSize: 44,
+            trailing: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              spacing: 9,
+              children: [
+                const SkeletonBlock(width: 72, height: 15),
+                SkeletonBlock(width: 54, height: orders ? 20 : 12),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                SkeletonLine(i.isEven ? 0.8 : 0.6, height: 15),
+                if (orders) const SkeletonLine(0.9),
+                const SkeletonLine(0.65, height: 11),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+}
 
 class EntryCard extends StatelessWidget {
   final VoidCallback onTap;

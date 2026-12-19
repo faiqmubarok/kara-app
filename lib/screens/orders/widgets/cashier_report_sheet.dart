@@ -52,7 +52,9 @@ class _CashierReportSheetState extends State<CashierReportSheet> {
           '${formatBusinessDate(widget.date)}${data?.isFinalized == true ? ' • Sudah ditutup' : ''}',
         ),
         body: !ready
-            ? const ReportLoadState('Memuat laporan…')
+            ? widget.checkCash
+                  ? const ReportSkeleton('Memuat data kas', sections: 1, fields: 1)
+                  : const ReportSkeleton('Memuat laporan harian')
             : data == null
             ? ReportLoadState('Gagal memuat laporan', onRetry: _reload)
             : widget.checkCash

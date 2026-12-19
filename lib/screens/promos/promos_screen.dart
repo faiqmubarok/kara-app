@@ -5,6 +5,7 @@ import '../../providers/session_provider.dart';
 import '../../services/promo_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
+import '../../widgets/app_skeleton.dart';
 import 'promo_form_screen.dart';
 
 class PromosScreen extends StatefulWidget {
@@ -30,7 +31,7 @@ class _PromosScreenState extends State<PromosScreen> {
   Future<void> _load() async {
     if (!mounted) return;
     setState(() {
-      _loading = true;
+      _loading = _promos.isEmpty;
       _error = null;
     });
     try {
@@ -100,7 +101,26 @@ class _PromosScreenState extends State<PromosScreen> {
                 // ── List ────────────────────────────────────────────
                 Expanded(
                   child: _loading
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const SkeletonList(
+                          label: 'Memuat promo',
+                          tile: SkeletonTile(
+                            leadingSize: 48,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 7,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(child: SkeletonLine(0.78, height: 15)),
+                                    SkeletonBlock(width: 48, height: 19),
+                                  ],
+                                ),
+                                SkeletonLine(0.54),
+                                SkeletonLine(0.85, height: 10),
+                              ],
+                            ),
+                          ),
+                        )
                       : _error != null
                       ? _buildError()
                       : _promos.isEmpty

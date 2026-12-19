@@ -8,6 +8,7 @@ import '../../widgets/app_chip.dart';
 import '../../widgets/app_sheet_frame.dart';
 import '../transactions/widgets/period_bar.dart';
 import '../transactions/widgets/report_section_card.dart';
+import '../transactions/widgets/transaction_entry_tile.dart';
 import 'widgets/cashier_report_sheet.dart';
 import 'widgets/order_entry_tile.dart';
 
@@ -48,7 +49,7 @@ class _OrdersScreenState extends State<OrdersScreen> with BusinessDayListener {
     if (!mounted) return;
     final request = ++_request;
     setState(() {
-      _loading = !refresh || _orders.isEmpty;
+      _loading = _loading || !refresh || _failed;
       _failed = false;
     });
     try {
@@ -199,15 +200,20 @@ class _OrdersScreenState extends State<OrdersScreen> with BusinessDayListener {
                   ),
                 ),
               ),
-              if (_loading || _failed || orders.isEmpty)
+              if (_loading)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 20),
+                    child: EntryListSkeleton(orders: true),
+                  ),
+                )
+              else if (_failed || orders.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: Center(
                     child: Padding(
                       padding: const EdgeInsets.all(20),
-                      child: _loading
-                          ? const CircularProgressIndicator()
-                          : _failed
+                      child: _failed
                           ? ReportLoadState('Gagal memuat pesanan', onRetry: _load)
                           : Column(
                               mainAxisSize: MainAxisSize.min,

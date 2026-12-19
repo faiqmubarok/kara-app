@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../helpers/thousand_separator_formatter.dart';
 import '../../models/category.dart';
 import '../../models/product.dart';
 import '../../models/promo.dart';
@@ -9,6 +10,7 @@ import '../../services/product_service.dart';
 import '../../services/promo_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../widgets/app_text_field.dart';
 import '../../widgets/product_item_card.dart';
 
@@ -26,7 +28,8 @@ class PromoFormScreen extends StatefulWidget {
 class _PromoFormScreenState extends State<PromoFormScreen> {
   final _nameCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
-  final _valueCtrl = TextEditingController();
+  final _percentCtrl = TextEditingController();
+  final _fixedCtrl = TextEditingController();
   final _maxDiscountCtrl = TextEditingController();
   final _minSubtotalCtrl = TextEditingController();
   final _maxUsageCtrl = TextEditingController();
@@ -45,6 +48,7 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
   List<Product> _products = [];
   List<Category> _categories = [];
   bool _loadingRefs = true;
+  bool _refsFailed = false;
   bool _saving = false;
 
   bool get _isEdit => widget.promo != null;
@@ -124,9 +128,13 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
     if (p != null) {
       _nameCtrl.text = p.name;
       _descCtrl.text = p.description;
-      _valueCtrl.text = p.discountValue.toStringAsFixed(0);
-      _maxDiscountCtrl.text = p.maxDiscount != null ? p.maxDiscount!.toStringAsFixed(0) : '';
-      _minSubtotalCtrl.text = p.minSubtotal > 0 ? p.minSubtotal.toStringAsFixed(0) : '';
+      if (p.discountType == PromoDiscountType.fixed) {
+        _fixedCtrl.text = formatRupiahInput(p.discountValue);
+      } else {
+        _percentCtrl.text = p.discountValue.toStringAsFixed(0);
+      }
+      _maxDiscountCtrl.text = p.maxDiscount != null ? formatRupiahInput(p.maxDiscount!) : '';
+      _minSubtotalCtrl.text = p.minSubtotal > 0 ? formatRupiahInput(p.minSubtotal) : '';
       _maxUsageCtrl.text = p.maxUsage?.toString() ?? '';
       _discountType = p.discountType;
       _validFrom = p.validFrom;
@@ -141,7 +149,8 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
   void dispose() {
     _nameCtrl.dispose();
     _descCtrl.dispose();
-    _valueCtrl.dispose();
+    _percentCtrl.dispose();
+    _fixedCtrl.dispose();
     _maxDiscountCtrl.dispose();
     _minSubtotalCtrl.dispose();
     _maxUsageCtrl.dispose();
@@ -149,6 +158,7 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
   }
 
   Future<void> _loadRefs() async {
+    if (!_loadingRefs) setState(() => _loadingRefs = true);
     try {
       final results = await Future.wait([ProductService.fetchAll(), CategoryService.fetchAll()]);
       if (mounted) {
@@ -156,9 +166,11 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
           _products = results[0] as List<Product>;
           _categories = results[1] as List<Category>;
           _normalizeSelection();
+          _refsFailed = false;
         });
       }
     } catch (_) {
+      if (mounted) setState(() => _refsFailed = true);
     } finally {
       if (mounted) setState(() => _loadingRefs = false);
     }
@@ -222,9 +234,11 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
 
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
-    final value = double.tryParse(_valueCtrl.text.replaceAll('.', '').trim()) ?? 0;
+    final value = _discountType == PromoDiscountType.fixed
+        ? parseRupiahInput(_fixedCtrl.text)
+        : double.tryParse(_percentCtrl.text);
 
-    if (name.isEmpty || value <= 0) {
+    if (name.isEmpty || value == null || value <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Nama promo dan nilai diskon wajib diisi'),
@@ -242,10 +256,8 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
         description: _descCtrl.text.trim(),
         discountType: _discountType,
         discountValue: value,
-        maxDiscount: _maxDiscountCtrl.text.isNotEmpty
-            ? double.tryParse(_maxDiscountCtrl.text.replaceAll('.', ''))
-            : null,
-        minSubtotal: double.tryParse(_minSubtotalCtrl.text.replaceAll('.', '')) ?? 0,
+        maxDiscount: parseRupiahInput(_maxDiscountCtrl.text),
+        minSubtotal: parseRupiahInput(_minSubtotalCtrl.text) ?? 0,
         scope: PromoScope(
           productIds: _selectedProductIds,
           categoryIds: _selectedCategoryIds,
@@ -329,6 +341,7 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
   @override
   Widget build(BuildContext context) {
     final showCombo = _requireAllProducts && _selectedProductIds.length >= 2;
+    final isPercent = _discountType == PromoDiscountType.percent;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -386,7 +399,7 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
                       Expanded(
                         child: _Chip(
                           label: 'Persen (%)',
-                          selected: _discountType == PromoDiscountType.percent,
+                          selected: isPercent,
                           onTap: () => setState(() => _discountType = PromoDiscountType.percent),
                         ),
                       ),
@@ -394,7 +407,7 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
                       Expanded(
                         child: _Chip(
                           label: 'Nominal (Rp)',
-                          selected: _discountType == PromoDiscountType.fixed,
+                          selected: !isPercent,
                           onTap: () => setState(() => _discountType = PromoDiscountType.fixed),
                         ),
                       ),
@@ -402,27 +415,27 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
                   ),
                   const SizedBox(height: 12),
                   AppTextField(
-                    label: _discountType == PromoDiscountType.percent
-                        ? 'Besar Diskon (%)'
-                        : 'Nominal Diskon',
-                    hint: _discountType == PromoDiscountType.percent ? 'cth. 10' : 'cth. 15000',
-                    controller: _valueCtrl,
-                    suffixIcon: _discountType == PromoDiscountType.percent
+                    label: isPercent ? 'Besar Diskon (%)' : 'Nominal Diskon',
+                    hint: isPercent ? 'cth. 10' : 'cth. 15.000',
+                    controller: isPercent ? _percentCtrl : _fixedCtrl,
+                    suffixIcon: isPercent
                         ? const Text('%', style: TextStyle(fontWeight: FontWeight.w600))
                         : null,
-                    prefixText: _discountType == PromoDiscountType.fixed ? 'Rp ' : null,
+                    prefixText: isPercent ? null : 'Rp ',
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: isPercent
+                        ? [FilteringTextInputFormatter.digitsOnly]
+                        : rupiahInputFormatters,
                   ),
-                  if (_discountType == PromoDiscountType.percent) ...[
+                  if (isPercent) ...[
                     const SizedBox(height: 12),
                     AppTextField(
                       label: 'Maks. Potongan (opsional)',
-                      hint: 'cth. 25000',
+                      hint: 'cth. 25.000',
                       controller: _maxDiscountCtrl,
                       prefixText: 'Rp ',
                       keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      inputFormatters: rupiahInputFormatters,
                     ),
                   ],
 
@@ -437,7 +450,7 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
                     controller: _minSubtotalCtrl,
                     prefixText: 'Rp ',
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: rupiahInputFormatters,
                   ),
                   const SizedBox(height: 12),
                   AppTextField(
@@ -474,7 +487,11 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
                   const SizedBox(height: 12),
 
                   GestureDetector(
-                    onTap: _loadingRefs ? null : _openScopePicker,
+                    onTap: _loadingRefs
+                        ? null
+                        : _refsFailed
+                        ? _loadRefs
+                        : _openScopePicker,
                     child: Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
@@ -492,10 +509,12 @@ class _PromoFormScreenState extends State<PromoFormScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: _loadingRefs
-                                ? const Text(
-                                    'Memuat produk...',
-                                    style: TextStyle(fontSize: 14, color: AppColors.subtle),
+                                ? const AppSkeleton(
+                                    label: 'Memuat produk dan kategori',
+                                    child: SkeletonLine(0.7, height: 15),
                                   )
+                                : _refsFailed
+                                ? const Text('Produk gagal dimuat. Coba lagi')
                                 : Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [

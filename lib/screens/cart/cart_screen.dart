@@ -7,6 +7,7 @@ import '../../providers/cart_provider.dart';
 import '../../services/promo_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../widgets/product_item_card.dart';
 import '../payment/payment_screen.dart' show PaymentArgs;
 
@@ -42,6 +43,7 @@ class _CartScreenState extends State<CartScreen> {
   Promo? _selectedPromo;
   List<Promo> _promos = [];
   bool _loadingPromos = true;
+  bool _promosFailed = false;
 
   // id -> nama, untuk menampilkan "Berlaku untuk produk A"
   Map<String, String> _productNames = {};
@@ -54,11 +56,17 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   Future<void> _loadPromos() async {
+    if (!_loadingPromos) setState(() => _loadingPromos = true);
     try {
       final data = await PromoService.fetchForCart();
-      if (mounted) setState(() => _promos = data);
+      if (!mounted) return;
+      setState(() {
+        _promos = data;
+        _promosFailed = false;
+      });
       _loadScopeNames(data);
     } catch (_) {
+      if (mounted) setState(() => _promosFailed = true);
     } finally {
       if (mounted) setState(() => _loadingPromos = false);
     }
@@ -254,13 +262,26 @@ class _CartScreenState extends State<CartScreen> {
               if (listIndex == items.length + 1) {
                 return Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: _PromoEntry(
-                    loading: _loadingPromos,
-                    selected: _selectedPromo,
-                    saving: _discount,
-                    onTap: _openPromoSheet,
-                    onClear: () => setState(() => _selectedPromo = null),
-                  ),
+                  child: _loadingPromos
+                      ? const AppSkeleton(
+                          label: 'Memuat promo',
+                          child: SkeletonTile(
+                            leadingSize: 20,
+                            trailing: SkeletonBlock(width: 16, height: 16),
+                            child: SkeletonLine(0.52, height: 13),
+                          ),
+                        )
+                      : _promosFailed
+                      ? TextButton(
+                          onPressed: _loadPromos,
+                          child: const Text('Promo gagal dimuat. Coba lagi'),
+                        )
+                      : _PromoEntry(
+                          selected: _selectedPromo,
+                          saving: _discount,
+                          onTap: _openPromoSheet,
+                          onClear: () => setState(() => _selectedPromo = null),
+                        ),
                 );
               }
 
@@ -363,14 +384,12 @@ class _PromoPick {
 // ─── Promo Entry (tile di summary panel) ──────────────────────────────────────
 
 class _PromoEntry extends StatelessWidget {
-  final bool loading;
   final Promo? selected;
   final double saving;
   final VoidCallback onTap;
   final VoidCallback onClear;
 
   const _PromoEntry({
-    required this.loading,
     required this.selected,
     required this.saving,
     required this.onTap,
@@ -383,7 +402,7 @@ class _PromoEntry extends StatelessWidget {
     final green = Colors.green.shade700;
 
     return InkWell(
-      onTap: loading ? null : onTap,
+      onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -397,12 +416,7 @@ class _PromoEntry extends StatelessWidget {
             Icon(Icons.local_offer_outlined, size: 20, color: hasPromo ? green : AppColors.subtle),
             const SizedBox(width: 10),
             Expanded(
-              child: loading
-                  ? const Text(
-                      'Memuat promo...',
-                      style: TextStyle(fontSize: 13, color: AppColors.subtle),
-                    )
-                  : hasPromo
+              child: hasPromo
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -422,13 +436,7 @@ class _PromoEntry extends StatelessWidget {
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                     ),
             ),
-            if (loading)
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else if (hasPromo)
+            if (hasPromo)
               GestureDetector(
                 onTap: onClear,
                 child: const Icon(Icons.close_rounded, size: 20, color: AppColors.subtle),

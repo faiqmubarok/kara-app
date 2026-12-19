@@ -12,11 +12,14 @@ import '../../services/product_service.dart';
 import '../../services/product_badge_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../widgets/app_text_field.dart';
 import '../../widgets/product_item_card.dart';
 import '../../widgets/product_picker_sheet.dart';
 import 'product_form_screen.dart';
 import '../transactions/widgets/report_section_card.dart';
+
+typedef _ProductRow = ({Product product, List<ProductBadge> badges});
 
 class ProductsScreen extends StatefulWidget {
   const ProductsScreen({super.key});
@@ -31,6 +34,7 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
   String? _selectedCategoryId;
   String _searchQuery = '';
   bool _loadingProducts = true;
+  bool _loadingCategories = true;
   bool _loadFailed = false;
   ProductRanking? _ranking;
   Timer? _refreshTimer;
@@ -41,18 +45,43 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
 
   bool get _isAdmin => SessionScope.of(context).user?.can('manage_products') ?? false;
 
-  List<Product> get _filtered {
-    var list = _products;
-    if (_selectedCategoryId != null) {
-      list = list.where((p) => p.categoryId == _selectedCategoryId).toList();
+  List<_ProductRow> get _filtered {
+    // CategoryService sudah mengurutkan kategori berdasarkan `order`, sama seperti tab.
+    final categoryIndex = {for (final (i, category) in _categories.indexed) category.id: i};
+    final query = _searchQuery.toLowerCase();
+    final now = ProductBadgeService.now;
+    final items = <_ProductRow>[];
+    for (final product in _products) {
+      if (_selectedCategoryId != null && product.categoryId != _selectedCategoryId) continue;
+      if (query.isNotEmpty &&
+          !product.name.toLowerCase().contains(query) &&
+          !product.description.toLowerCase().contains(query)) {
+        continue;
+      }
+      items.add((product: product, badges: _ranking?.badgesFor(product, now) ?? const []));
     }
-    if (_searchQuery.isNotEmpty) {
-      final q = _searchQuery.toLowerCase();
-      list = list
-          .where((p) => p.name.toLowerCase().contains(q) || p.description.toLowerCase().contains(q))
-          .toList();
+
+    int priority(List<ProductBadge> badges) {
+      if (badges.contains(ProductBadge.bestSeller)) return 0;
+      if (badges.contains(ProductBadge.newest)) return 1;
+      return 2;
     }
-    return list;
+
+    items.sort((a, b) {
+      final categoryA = categoryIndex[a.product.categoryId] ?? _categories.length;
+      final categoryB = categoryIndex[b.product.categoryId] ?? _categories.length;
+      if (categoryA != categoryB) return categoryA.compareTo(categoryB);
+
+      final byBadge = priority(a.badges).compareTo(priority(b.badges));
+      if (byBadge != 0) return byBadge;
+      if (a.badges.contains(ProductBadge.newest) && b.badges.contains(ProductBadge.newest)) {
+        final byDate = b.product.createdAt!.compareTo(a.product.createdAt!);
+        if (byDate != 0) return byDate;
+      }
+      final byName = a.product.name.toLowerCase().compareTo(b.product.name.toLowerCase());
+      return byName != 0 ? byName : a.product.id.compareTo(b.product.id);
+    });
+    return items;
   }
 
   @override
@@ -108,7 +137,7 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
   Future<void> _loadProducts() async {
     if (!mounted) return;
     setState(() {
-      _loadingProducts = true;
+      _loadingProducts = _products.isEmpty;
       _loadFailed = false;
     });
     try {
@@ -124,6 +153,8 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
   }
 
   Future<void> _loadCategories() async {
+    if (!mounted) return;
+    setState(() => _loadingCategories = _categories.isEmpty);
     try {
       final data = await CategoryService.fetchAll();
       if (mounted) setState(() => _categories = data);
@@ -135,6 +166,8 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
           action: SnackBarAction(label: 'Coba Lagi', onPressed: _loadCategories),
         ),
       );
+    } finally {
+      if (mounted) setState(() => _loadingCategories = false);
     }
   }
 
@@ -198,7 +231,6 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final products = _filtered;
-    final now = ProductBadgeService.now;
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
@@ -319,13 +351,15 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
                               active: _selectedCategoryId == null,
                               onTap: () => setState(() => _selectedCategoryId = null),
                             ),
-                            ..._categories.map(
-                              (c) => _CategoryChip(
-                                label: c.name,
-                                active: _selectedCategoryId == c.id,
-                                onTap: () => setState(() => _selectedCategoryId = c.id),
-                              ),
-                            ),
+                            if (_loadingCategories)
+                              const SkeletonChips()
+                            else
+                              for (final c in _categories)
+                                _CategoryChip(
+                                  label: c.name,
+                                  active: _selectedCategoryId == c.id,
+                                  onTap: () => setState(() => _selectedCategoryId = c.id),
+                                ),
                           ],
                         ),
                       ),
@@ -351,7 +385,22 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
                 // ── Product list ─────────────────────────────────────
                 Expanded(
                   child: _loadingProducts
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const SkeletonList(
+                          label: 'Memuat produk',
+                          tile: SkeletonTile(
+                            leadingSize: 52,
+                            trailing: SkeletonBlock(width: 48, height: 48, radius: 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 9,
+                              children: [
+                                SkeletonLine(0.72, height: 15),
+                                SkeletonLine(0.92, height: 11),
+                                SkeletonLine(0.48, height: 14),
+                              ],
+                            ),
+                          ),
+                        )
                       : _loadFailed
                       ? ReportLoadState('Gagal memuat produk', onRetry: () => _loadAll(force: true))
                       : products.isEmpty
@@ -379,12 +428,12 @@ class _ProductsScreenState extends State<ProductsScreen> with WidgetsBindingObse
                             padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
                             itemCount: products.length,
                             itemBuilder: (_, i) {
-                              final product = products[i];
+                              final (:product, :badges) = products[i];
                               return GestureDetector(
                                 onTap: _isAdmin ? () => _openEditProduct(product) : null,
                                 child: ProductItemCard(
                                   product: product,
-                                  badges: _ranking?.badgesFor(product, now) ?? const [],
+                                  badges: badges,
                                   trailing: Tooltip(
                                     message: 'Tambah ${product.name}',
                                     child: AppIconButton(

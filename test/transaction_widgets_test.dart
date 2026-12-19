@@ -5,10 +5,56 @@ import 'package:kara_app/models/timeline_entry.dart';
 import 'package:kara_app/models/transaction.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_detail_modal.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_entry_tile.dart';
+import 'package:kara_app/screens/transactions/widgets/transaction_fab.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_input_sheet.dart';
 import 'package:kara_app/widgets/app_sheet_frame.dart';
 
 void main() {
+  testWidgets('Pilihan transaksi tetap terjangkau saat rotasi dan teks diperbesar', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 667);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: Scaffold(
+          floatingActionButton: TransactionFab(onSaved: (_) => fail('Belum ada transaksi')),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Tambah transaksi'));
+    await tester.pumpAndSettle();
+    final close = find.byTooltip('Tutup');
+    for (final size in [const Size(375, 667), const Size(667, 375), const Size(1024, 768)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      for (final type in TransactionType.values) {
+        expect(find.text(type.label).hitTestable(), findsOneWidget);
+      }
+    }
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.byType(TransactionInputSheet), findsNothing);
+    expect(find.text('Pemasukan'), findsNothing);
+
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Tambah transaksi'));
+    await tester.pumpAndSettle();
+    final owner = find.text('Penarikan Owner');
+    await tester.ensureVisible(owner);
+    await tester.pumpAndSettle();
+    await tester.tap(owner);
+    await tester.pumpAndSettle();
+    final form = tester.widget<TransactionInputSheet>(find.byType(TransactionInputSheet));
+    expect(form.type, TransactionType.ownerWithdrawal);
+  });
+
   test('Kas awal negatif tidak memiliki titik setelah tanda minus', () {
     expect(ThousandSeparatorFormatter.format('-125000'), '-125.000');
   });

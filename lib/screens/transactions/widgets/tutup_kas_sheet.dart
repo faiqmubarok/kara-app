@@ -180,7 +180,7 @@ class _TutupKasSheetState extends State<TutupKasSheet> {
         style: const TextStyle(fontSize: 13, color: AppColors.primaryLight),
       ),
       body: _loading
-          ? const ReportLoadState('Memuat data kas…')
+          ? const ReportSkeleton('Memuat data kas', sections: 1, fields: 2)
           : summary == null
           ? ReportLoadState('Gagal memuat data kas', onRetry: _loadRecord)
           : record != null && finalized

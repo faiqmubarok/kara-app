@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../helpers/thousand_separator_formatter.dart';
 import '../../models/category.dart';
 import '../../models/product.dart';
 import '../../services/category_service.dart';
@@ -11,6 +11,7 @@ import '../../services/product_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
 import '../../widgets/app_sheet_frame.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../widgets/app_text_field.dart';
 
 class ProductFormScreen extends StatefulWidget {
@@ -42,6 +43,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   // ── State ─────────────────────────────────────────────────────────────────
   List<Category> _categories = [];
   bool _loadingCategories = true;
+  bool _categoryLoadFailed = false;
   bool _saving = false;
 
   bool get _isEdit => widget.product != null;
@@ -57,8 +59,8 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     if (p != null) {
       _nameCtrl.text = p.name;
       _descCtrl.text = p.description;
-      _priceCtrl.text = p.price.toStringAsFixed(0);
-      _costPriceCtrl.text = p.costPrice > 0 ? p.costPrice.toStringAsFixed(0) : '';
+      _priceCtrl.text = formatRupiahInput(p.price);
+      _costPriceCtrl.text = p.costPrice > 0 ? formatRupiahInput(p.costPrice) : '';
       _imagePath = p.imageUrl;
       _categoryId = p.categoryId;
       _variantGroups = p.variantGroups
@@ -98,11 +100,16 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   // ── Load categories ───────────────────────────────────────────────────────
 
   Future<void> _loadCategories() async {
+    if (!_loadingCategories) setState(() => _loadingCategories = true);
     try {
       final data = await CategoryService.fetchAll();
-      if (mounted) setState(() => _categories = data);
+      if (!mounted) return;
+      setState(() {
+        _categories = data;
+        _categoryLoadFailed = false;
+      });
     } catch (_) {
-      // Gagal load — chip tidak muncul, tidak masalah
+      if (mounted) setState(() => _categoryLoadFailed = true);
     } finally {
       if (mounted) setState(() => _loadingCategories = false);
     }
@@ -172,7 +179,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
     final desc = _descCtrl.text.trim();
-    final price = double.tryParse(_priceCtrl.text.replaceAll('.', '').trim()) ?? 0;
+    final price = parseRupiahInput(_priceCtrl.text) ?? 0;
 
     if (name.isEmpty || desc.isEmpty || price <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -193,7 +200,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
         name: name,
         description: desc,
         price: price,
-        costPrice: double.tryParse(_costPriceCtrl.text.replaceAll('.', '').trim()) ?? 0,
+        costPrice: parseRupiahInput(_costPriceCtrl.text) ?? 0,
         imageUrl: _imagePath,
         categoryId: _categoryId,
         variantGroups: _variantGroups,
@@ -358,7 +365,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                           controller: _priceCtrl,
                           prefixText: 'Rp ',
                           keyboardType: TextInputType.number,
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          inputFormatters: rupiahInputFormatters,
                           textInputAction: TextInputAction.next,
                         ),
                         const SizedBox(height: 12),
@@ -368,7 +375,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                           controller: _costPriceCtrl,
                           prefixText: 'Rp ',
                           keyboardType: TextInputType.number,
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          inputFormatters: rupiahInputFormatters,
                           textInputAction: TextInputAction.done,
                         ),
 
@@ -378,15 +385,11 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                         _sectionLabel('Kategori'),
                         const SizedBox(height: 12),
                         if (_loadingCategories)
-                          const SizedBox(
-                            height: 36,
-                            child: Center(
-                              child: SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                            ),
+                          const SkeletonChips()
+                        else if (_categoryLoadFailed)
+                          TextButton(
+                            onPressed: _loadCategories,
+                            child: const Text('Kategori gagal dimuat. Coba lagi'),
                           )
                         else if (_categories.isEmpty)
                           const Text(
@@ -423,7 +426,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                               subtitle: e.value.options
                                   .map(
                                     (o) => o.extraPrice > 0
-                                        ? '${o.name} (+Rp ${_rp(o.extraPrice)})'
+                                        ? '${o.name} (+Rp ${formatRupiahInput(o.extraPrice)})'
                                         : o.name,
                                   )
                                   .join(', '),
@@ -444,8 +447,8 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                               key: ValueKey(e.value.id),
                               title: e.value.name,
                               subtitle:
-                                  'Jual Rp ${_rp(e.value.price)}'
-                                  '${e.value.costPrice > 0 ? '  •  Modal Rp ${_rp(e.value.costPrice)}' : ''}',
+                                  'Jual Rp ${formatRupiahInput(e.value.price)}'
+                                  '${e.value.costPrice > 0 ? '  •  Modal Rp ${formatRupiahInput(e.value.costPrice)}' : ''}',
                               onTap: () => _openAddOnSheet(index: e.key),
                             ),
                           ),
@@ -513,21 +516,6 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     ],
   );
 }
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-/// 15000 -> "15.000"
-String _rp(double v) {
-  final s = v.toStringAsFixed(0);
-  final buf = StringBuffer();
-  for (var i = 0; i < s.length; i++) {
-    if (i > 0 && (s.length - i) % 3 == 0) buf.write('.');
-    buf.write(s[i]);
-  }
-  return buf.toString();
-}
-
-double _parseNum(String s) => double.tryParse(s.replaceAll('.', '').trim()) ?? 0;
 
 // ─── Image Area ───────────────────────────────────────────────────────────────
 
@@ -784,8 +772,8 @@ class _OptionDraft {
 
   _OptionDraft({this.id, String name = '', double price = 0, double cost = 0})
     : name = TextEditingController(text: name),
-      extraPrice = TextEditingController(text: price > 0 ? price.toStringAsFixed(0) : ''),
-      extraCost = TextEditingController(text: cost > 0 ? cost.toStringAsFixed(0) : '');
+      extraPrice = TextEditingController(text: price > 0 ? formatRupiahInput(price) : ''),
+      extraCost = TextEditingController(text: cost > 0 ? formatRupiahInput(cost) : '');
 
   void dispose() {
     name.dispose();
@@ -860,8 +848,8 @@ class _VariantSheetState extends State<_VariantSheet> {
             VariantOption(
               id: valid[i].id ?? '$stamp$i',
               name: valid[i].name.text.trim(),
-              extraPrice: _parseNum(valid[i].extraPrice.text),
-              extraCost: _parseNum(valid[i].extraCost.text),
+              extraPrice: parseRupiahInput(valid[i].extraPrice.text) ?? 0,
+              extraCost: parseRupiahInput(valid[i].extraCost.text) ?? 0,
             ),
         ],
       ),
@@ -956,7 +944,7 @@ class _VariantSheetState extends State<_VariantSheet> {
                     prefixText: '+Rp ',
                     controller: o.extraPrice,
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: rupiahInputFormatters,
                     textInputAction: TextInputAction.next,
                   ),
                   const SizedBox(height: 10),
@@ -966,7 +954,7 @@ class _VariantSheetState extends State<_VariantSheet> {
                     prefixText: '+Rp ',
                     controller: o.extraCost,
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: rupiahInputFormatters,
                     textInputAction: TextInputAction.done,
                   ),
                 ],
@@ -1039,8 +1027,8 @@ class _AddOnSheetState extends State<_AddOnSheet> {
     final a = widget.initial;
     if (a != null) {
       _nameCtrl.text = a.name;
-      _priceCtrl.text = a.price > 0 ? a.price.toStringAsFixed(0) : '';
-      _costCtrl.text = a.costPrice > 0 ? a.costPrice.toStringAsFixed(0) : '';
+      _priceCtrl.text = a.price > 0 ? formatRupiahInput(a.price) : '';
+      _costCtrl.text = a.costPrice > 0 ? formatRupiahInput(a.costPrice) : '';
     }
   }
 
@@ -1063,8 +1051,8 @@ class _AddOnSheetState extends State<_AddOnSheet> {
       AddOn(
         id: widget.initial?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
         name: name,
-        price: _parseNum(_priceCtrl.text),
-        costPrice: _parseNum(_costCtrl.text),
+        price: parseRupiahInput(_priceCtrl.text) ?? 0,
+        costPrice: parseRupiahInput(_costCtrl.text) ?? 0,
       ),
     );
   }
@@ -1089,7 +1077,7 @@ class _AddOnSheetState extends State<_AddOnSheet> {
             prefixText: 'Rp ',
             controller: _priceCtrl,
             keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            inputFormatters: rupiahInputFormatters,
             textInputAction: TextInputAction.next,
           ),
           const SizedBox(height: 12),
@@ -1099,7 +1087,7 @@ class _AddOnSheetState extends State<_AddOnSheet> {
             prefixText: 'Rp ',
             controller: _costCtrl,
             keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            inputFormatters: rupiahInputFormatters,
             textInputAction: TextInputAction.done,
           ),
         ],

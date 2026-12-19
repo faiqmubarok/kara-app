@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -5,14 +6,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kara_app/helpers/date_helper.dart';
+import 'package:kara_app/models/cart_item.dart';
 import 'package:kara_app/models/product.dart';
 import 'package:kara_app/models/product_badge.dart';
+import 'package:kara_app/models/promo.dart';
+import 'package:kara_app/providers/cart_provider.dart';
+import 'package:kara_app/providers/session_provider.dart';
 import 'package:kara_app/screens/orders/orders_screen.dart';
+import 'package:kara_app/screens/payment/payment_screen.dart';
+import 'package:kara_app/screens/products/product_form_screen.dart';
+import 'package:kara_app/screens/products/products_screen.dart';
+import 'package:kara_app/screens/promos/promo_form_screen.dart';
+import 'package:kara_app/screens/promos/promos_screen.dart';
 import 'package:kara_app/screens/transactions/transactions_screen.dart';
 import 'package:kara_app/screens/transactions/widgets/period_bar.dart';
+import 'package:kara_app/screens/transactions/widgets/transaction_input_sheet.dart';
 import 'package:kara_app/screens/transactions/widgets/tutup_kas_sheet.dart';
 import 'package:kara_app/widgets/app_button.dart';
 import 'package:kara_app/widgets/app_sheet_frame.dart';
+import 'package:kara_app/widgets/app_skeleton.dart';
 import 'package:kara_app/widgets/product_item_card.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -28,8 +40,10 @@ void main() {
   var ownerHistory = false;
   final date = day.toIso8601String().split('T').first;
   final requests = <http.Request>[];
+  final pending = <String, Completer<void>>{};
   var closed = false;
   var status = 'processing';
+  final badgeTime = DateTime.utc(2026, 12, 19, 5);
 
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -44,6 +58,8 @@ void main() {
       ),
       httpClient: MockClient((request) async {
         requests.add(request);
+        final gate = pending.remove(request.url.pathSegments.last);
+        if (gate != null) await gate.future;
         http.Response json(Object data) => http.Response.bytes(
           utf8.encode(jsonEncode(data)),
           200,
@@ -51,6 +67,38 @@ void main() {
           headers: {'content-type': 'application/json'},
         );
         switch (request.url.pathSegments.last) {
+          case 'promos':
+            return json([]);
+          case 'categories':
+            return json([
+              {'id': 'coffee', 'name': 'Coffee', 'order': 0},
+              {'id': 'tea', 'name': 'Tea', 'order': 1},
+            ]);
+          case 'get_product_badges':
+            return json({'as_of': badgeTime.toIso8601String(), 'best_seller_id': 'Matcha'});
+          case 'products':
+            if (request.method == 'PATCH') {
+              return json({'id': 'kopi', ...jsonDecode(request.body) as Map<String, dynamic>});
+            }
+            return json([
+              for (final (name, category, days) in [
+                ('Brownie', null, 1),
+                ('Oolong', 'tea', 2),
+                ('Mocha', 'coffee', 3),
+                ('Espresso', 'coffee', 4),
+                ('Matcha', 'tea', 5),
+                ('Cappuccino', 'coffee', 40),
+                ('americano', 'coffee', 50),
+              ])
+                {
+                  'id': name,
+                  'name': name,
+                  'category_id': category,
+                  'description': category == null ? 'Kue' : 'Minuman',
+                  'price': 25000,
+                  'created_at': badgeTime.subtract(Duration(days: days)).toIso8601String(),
+                },
+            ]);
           case 'transactions':
             if (!ownerHistory) throw StateError('Kasir tidak perlu membaca transaksi owner');
             if (request.method == 'POST') {
@@ -146,6 +194,7 @@ void main() {
   tearDownAll(() => Supabase.instance.dispose());
   setUp(() {
     requests.clear();
+    pending.clear();
     ownerHistory = false;
     closed = false;
     status = 'processing';
@@ -257,6 +306,35 @@ void main() {
     );
   });
 
+  testWidgets('Keuangan mengikuti data periode dan mempertahankan statistik saat refresh', (
+    tester,
+  ) async {
+    ownerHistory = true;
+    final stats = pending['transactions'] = Completer<void>();
+    await tester.pumpWidget(const MaterialApp(home: TransactionsScreen()));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Memuat transaksi'), findsOneWidget);
+    await tester.tap(find.text('Keuangan'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Memuat statistik'), findsOneWidget);
+    expect(find.text('Gagal memuat posisi uang'), findsNothing);
+    stats.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Statistik Periode'), findsOneWidget);
+
+    final refresh = pending['transactions'] = Completer<void>();
+    final done = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pump();
+    expect(find.text('Statistik Periode'), findsOneWidget);
+    expect(find.byType(AppSkeleton), findsNothing);
+    refresh.complete();
+    await done;
+    await tester.pumpAndSettle();
+    expect(find.text('Statistik Periode'), findsOneWidget);
+  });
+
   testWidgets('Filter bulan bersama, ekspor khusus Keuangan dan saldo bulan kosong', (
     tester,
   ) async {
@@ -316,6 +394,36 @@ void main() {
     expect(requests.where((r) => r.url.queryParameters.containsKey('deleted_at')), isEmpty);
   });
 
+  testWidgets('Menu tambah bisa ditutup tanpa membuka form dan memilih penarikan owner', (
+    tester,
+  ) async {
+    ownerHistory = true;
+    await screen(tester, const TransactionsScreen(), scale: 1.4);
+    final fab = find.byTooltip('Tambah transaksi');
+    Future<void> open() async {
+      await tester.tap(fab);
+      await tester.pumpAndSettle();
+      expect(find.text('Tambah Transaksi'), findsOneWidget);
+      expect(find.byType(TransactionInputSheet), findsNothing);
+    }
+
+    await open();
+    await tester.tapAt(const Offset(12, 30));
+    await tester.pumpAndSettle();
+    expect(find.text('Pemasukan'), findsNothing);
+    await open();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(TransactionInputSheet), findsNothing);
+    await open();
+    final sheet = tester.element(find.byType(BottomSheet));
+    await tap(tester, 'Penarikan Owner');
+    expect(tester.element(find.byType(BottomSheet)), same(sheet));
+    expect(find.byType(TransactionInputSheet), findsOneWidget);
+    expect(find.text('Pengeluaran'), findsNothing);
+    expect(find.text('Penarikan Owner'), findsOneWidget);
+  });
+
   testWidgets('Isi cepat bisa diedit dan disimpan ke skema transaksi lama', (tester) async {
     ownerHistory = true;
     await screen(tester, const TransactionsScreen(), scale: 1);
@@ -328,6 +436,13 @@ void main() {
       await tap(tester, label);
       expect(find.text('Kategori'), findsNothing);
       await tester.enterText(find.byType(TextField).first, '25000');
+      final shortcuts = find.descendant(
+        of: find.byType(TransactionInputSheet),
+        matching: find.byType(ListView),
+      );
+      await tester.ensureVisible(shortcuts);
+      await tester.dragUntilVisible(find.text(shortcut), shortcuts, const Offset(-140, 0));
+      await tester.pumpAndSettle();
       await tap(tester, shortcut);
       final description = find.byType(TextField).last;
       expect(tester.widget<TextField>(description).controller!.text, shortcut);
@@ -379,6 +494,196 @@ void main() {
       'p_expected': 850000,
       'p_notes': '',
     });
+  });
+
+  testWidgets('Harga jual dan HPP tampil dengan titik dan tersimpan sebagai angka', (tester) async {
+    Product? saved;
+    await screen(
+      tester,
+      ProductFormScreen(
+        product: Product(
+          id: 'kopi',
+          name: 'Kopi',
+          description: 'Susu',
+          price: 20000,
+          costPrice: 8500,
+        ),
+        onSaved: (product) => saved = product,
+      ),
+      scale: 1,
+    );
+    expect(find.text('20.000'), findsOneWidget);
+    expect(find.text('8.500'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(2), '25000');
+    await tester.enterText(find.byType(TextField).at(3), 'Rp 12.500');
+    await tester.pumpAndSettle();
+    expect(find.text('25.000'), findsOneWidget);
+    expect(find.text('12.500'), findsOneWidget);
+    await tap(tester, 'Simpan Perubahan');
+    expect(saved?.price, 25000);
+    expect(saved?.costPrice, 12500);
+  });
+
+  testWidgets('Diskon rupiah dan persen terpisah, batas pemakaian tetap angka biasa', (
+    tester,
+  ) async {
+    await screen(
+      tester,
+      PromoFormScreen(
+        promo: Promo(
+          id: 'promo',
+          name: 'Promo',
+          discountType: PromoDiscountType.percent,
+          discountValue: 10,
+          maxDiscount: 25000,
+          minSubtotal: 100000,
+          maxUsage: 1000,
+        ),
+        onSaved: (_) {},
+      ),
+      scale: 1,
+    );
+    expect(find.text('25.000'), findsOneWidget);
+    expect(find.text('100.000'), findsOneWidget);
+    expect(find.text('1000'), findsOneWidget);
+    await tap(tester, 'Nominal (Rp)');
+    await tester.enterText(find.byType(TextField).at(2), '15000');
+    await tester.pumpAndSettle();
+    expect(find.text('15.000'), findsOneWidget);
+    await tap(tester, 'Persen (%)');
+    expect(find.text('10'), findsOneWidget);
+    expect(find.text('15.000'), findsNothing);
+  });
+
+  testWidgets('Pembayaran tunai menghitung kekurangan dan kembalian dari input bertitik', (
+    tester,
+  ) async {
+    final cart = CartProvider();
+    cart.add(
+      CartItem(
+        product: Product(id: 'kopi', name: 'Kopi', description: '', price: 23500),
+        quantity: 1,
+      ),
+    );
+    await screen(tester, CartScope(notifier: cart, child: const PaymentScreen()), scale: 1);
+    final cash = find.byType(TextField).last;
+    await tester.enterText(cash, '20000');
+    await tester.pumpAndSettle();
+    expect(find.text('20.000'), findsOneWidget);
+    expect(find.text('Rp 3.500'), findsOneWidget);
+    await tester.enterText(cash, 'Rp 50.000');
+    await tester.pumpAndSettle();
+    expect(find.text('Rp 26.500'), findsOneWidget);
+    await tap(tester, 'Uang Pas');
+    expect(find.text('23.500'), findsOneWidget);
+    expect(find.text('Kembalian'), findsNothing);
+    await tap(tester, 'Rp 30.000');
+    expect(find.text('30.000'), findsOneWidget);
+    expect(find.text('Rp 6.500'), findsOneWidget);
+  });
+
+  testWidgets('Produk langsung tampil sebelum kategori siap dan tetap terlihat saat refresh', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 667);
+    addTearDown(tester.view.reset);
+    final products = pending['products'] = Completer<void>();
+    final categories = pending['categories'] = Completer<void>();
+    await tester.pumpWidget(
+      SessionScope(
+        notifier: SessionNotifier(),
+        child: CartScope(
+          notifier: CartProvider(),
+          child: const MaterialApp(home: ProductsScreen()),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(SkeletonList), findsOneWidget);
+    expect(find.byType(SkeletonChips), findsOneWidget);
+    expect(find.text('Cari produk...'), findsOneWidget);
+
+    products.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(SkeletonList), findsNothing);
+    expect(find.byType(ProductItemCard), findsWidgets);
+    expect(find.byType(SkeletonChips), findsOneWidget);
+    categories.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Coffee'), findsOneWidget);
+
+    final refresh = pending['products'] = Completer<void>();
+    final done = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pump();
+    expect(find.byType(AppSkeleton), findsNothing);
+    expect(find.byType(ProductItemCard), findsWidgets);
+    refresh.complete();
+    await done;
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Skeleton statis mengikuti pengaturan animasi, gagal dan coba lagi', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(667, 375);
+    addTearDown(tester.view.reset);
+    final promos = pending['promos'] = Completer<void>();
+    await tester.pumpWidget(
+      SessionScope(
+        notifier: SessionNotifier(),
+        child: const MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: true, textScaler: TextScaler.linear(2)),
+            child: PromosScreen(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Memuat promo'), findsOneWidget);
+    expect(find.byType(ShaderMask), findsNothing);
+    promos.completeError(StateError('Promo tidak tersedia'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppSkeleton), findsNothing);
+    expect(find.text('Gagal memuat promo'), findsOneWidget);
+    await tap(tester, 'Coba Lagi');
+    expect(find.text('Belum ada promo'), findsOneWidget);
+  });
+
+  testWidgets('Urutan kategori dan badge global konsisten saat memilih tab dan mencari', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 1400);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      SessionScope(
+        notifier: SessionNotifier(),
+        child: CartScope(
+          notifier: CartProvider(),
+          child: const MaterialApp(home: ProductsScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Iterable<String> names() => tester
+        .widgetList<ProductItemCard>(find.byType(ProductItemCard))
+        .map((card) => card.product.name);
+    const coffee = ['Mocha', 'Espresso', 'americano', 'Cappuccino'];
+    const tea = ['Matcha', 'Oolong'];
+    expect(names(), [...coffee, ...tea, 'Brownie']);
+    expect(find.text('Terlaris'), findsOneWidget);
+
+    await tap(tester, 'Coffee');
+    expect(names(), coffee);
+    expect(find.text('Terlaris'), findsNothing);
+    await tap(tester, 'Tea');
+    expect(names(), tea);
+    await tester.enterText(find.byType(TextField), 'minuman');
+    await tester.pumpAndSettle();
+    expect(names(), [...coffee, ...tea]);
   });
 
   testWidgets('Dua badge tetap terbaca di layar sempit, edit tidak mengulang periode 30 hari', (

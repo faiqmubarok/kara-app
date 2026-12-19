@@ -4,6 +4,7 @@ import '../../providers/session_provider.dart';
 import '../../services/category_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_button.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../widgets/app_text_field.dart';
 
 class CategoriesScreen extends StatefulWidget {
@@ -193,7 +194,25 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         centerTitle: true,
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SkeletonList(
+                label: 'Memuat kategori',
+                tile: SkeletonTile(
+                  leadingSize: 24,
+                  trailing: isAdmin
+                      ? const Row(
+                          spacing: 8,
+                          children: [
+                            SkeletonBlock(width: 32, height: 32, radius: 10),
+                            SkeletonBlock(width: 32, height: 32, radius: 10),
+                          ],
+                        )
+                      : null,
+                  child: const SkeletonLine(0.55, height: 14),
+                ),
+              ),
+            )
           : _error != null
               ? _buildError()
               : Stack(

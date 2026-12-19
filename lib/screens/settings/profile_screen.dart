@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:mime/mime.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/app_user.dart';
 import '../../providers/session_provider.dart';
@@ -66,31 +67,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ── Pick & upload avatar ──────────────────────────────────────────────────
 
   Future<void> _pickAvatar() async {
-    final picker = ImagePicker();
-    final file = await picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 512,
-      maxHeight: 512,
-      imageQuality: 85,
-    );
-    if (file == null || !mounted) return;
-
+    if (_uploadingAvatar || _saving) return;
+    final session = SessionScope.of(context);
     setState(() => _uploadingAvatar = true);
     try {
+      final file = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 85,
+      );
+      if (file == null || !mounted) return;
       final bytes = await file.readAsBytes();
-      final ext = file.path.split('.').last.toLowerCase();
-      final safeExt = (ext == 'png') ? 'png' : 'jpg';
-
-      final updatedUser =
-          await AuthService.uploadAvatarBytes(bytes, safeExt);
       if (!mounted) return;
-      SessionScope.of(context).setUser(updatedUser);
+      final mime = lookupMimeType(file.name, headerBytes: bytes);
+      final ext = mime == 'image/png' ? 'png' : 'jpg';
+      final updatedUser = await AuthService.uploadAvatarBytes(bytes, ext);
+      if (session.user?.id == updatedUser.id) session.setUser(updatedUser);
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Foto profil berhasil diperbarui'),
           behavior: SnackBarBehavior.floating,
         ),
       );
+    } on StorageException catch (e) {
+      if (!mounted) return;
+      _showError(switch (e.statusCode) {
+        '403' => 'Akses unggah foto ditolak. Hubungi admin.',
+        '413' => 'Ukuran foto terlalu besar. Pilih foto yang lebih kecil.',
+        _ => 'Gagal mengunggah foto. Silakan coba lagi.',
+      });
     } on AuthException catch (e) {
       if (!mounted) return;
       _showError(e.message);
@@ -105,7 +112,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ── Save profile ──────────────────────────────────────────────────────────
 
   Future<void> _save() async {
-    if (!_changed) return;
+    if (!_changed || _saving || _uploadingAvatar) return;
     setState(() => _saving = true);
     try {
       final updatedUser = await AuthService.updateProfile(
@@ -181,7 +188,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   // ── Avatar ─────────────────────────────────────────
                   Center(
                     child: GestureDetector(
-                      onTap: _uploadingAvatar ? null : _pickAvatar,
+                      onTap: _uploadingAvatar || _saving ? null : _pickAvatar,
                       child: Stack(
                         children: [
                           AvatarWidget(
@@ -281,7 +288,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: AppButton(
               label: 'Simpan Perubahan',
               isLoading: _saving,
-              onPressed: _changed && !_saving ? _save : null,
+              onPressed: _changed && !_saving && !_uploadingAvatar ? _save : null,
             ),
           ),
         ],
@@ -301,39 +308,36 @@ class AvatarWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final avatarUrl = user?.avatarUrl;
-    final initial = (user?.name ?? '?')[0].toUpperCase();
+    final avatarUrl = user?.avatarUrl?.trim() ?? '';
+    final name = user?.name.trim() ?? '';
+    final fallback = Center(
+      child: Text(
+        name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: size * 0.36,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
 
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        color: AppColors.primary,
-        shape: BoxShape.circle,
-        image: avatarUrl != null && !loading
-            ? DecorationImage(
-                image: NetworkImage(avatarUrl),
-                fit: BoxFit.cover,
-              )
-            : null,
-      ),
+      clipBehavior: Clip.antiAlias,
+      decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
       child: loading
           ? const Center(
               child: CircularProgressIndicator(
                   color: Colors.white, strokeWidth: 2),
             )
-          : avatarUrl == null
-              ? Center(
-                  child: Text(
-                    initial,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: size * 0.36,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                )
-              : null,
+          : avatarUrl.isEmpty
+              ? fallback
+              : Image.network(
+                  avatarUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => fallback,
+                ),
     );
   }
 }

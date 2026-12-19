@@ -134,7 +134,7 @@ class _DailyReportModalState extends State<DailyReportModal> {
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
                 children: [
                   if (_loading)
-                    const ReportSectionCard(child: ReportLoadState('Memuat laporan…'))
+                    const ReportSkeleton('Memuat laporan harian', sections: 3)
                   else if (stats == null || drawer == null)
                     ReportSectionCard(
                       child: ReportLoadState('Gagal memuat laporan', onRetry: _load),

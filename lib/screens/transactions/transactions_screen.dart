@@ -20,7 +20,6 @@ import 'widgets/report_section_card.dart';
 import 'widgets/transaction_detail_modal.dart';
 import 'widgets/transaction_entry_tile.dart';
 import 'widgets/transaction_fab.dart';
-import 'widgets/transaction_input_sheet.dart';
 
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({super.key});
@@ -68,9 +67,9 @@ class _TransactionsScreenState extends State<TransactionsScreen>
     super.dispose();
   }
 
-  Future<void> _loadBalance() async {
+  Future<void> _loadBalance({bool refresh = false}) async {
     final stats = _stats;
-    if (stats == null || _loadingBalance || _position != null) return;
+    if (_loading || stats == null || _loadingBalance || (!refresh && _position != null)) return;
     setState(() => _loadingBalance = true);
     FinancialReport? report;
     Map<PaymentMethodTx, double>? position;
@@ -127,7 +126,7 @@ class _TransactionsScreenState extends State<TransactionsScreen>
               filter: filter,
               exporting: _exporting,
               exportLabel: 'Ekspor PDF • $label',
-              onExport: _stats == null ? null : _export,
+              onExport: _loading || _stats == null ? null : _export,
             ),
     );
   }
@@ -166,9 +165,9 @@ class _TransactionsScreenState extends State<TransactionsScreen>
                     key: ValueKey(_month),
                     stats: _stats,
                     position: _position,
-                    loading: _loading,
-                    loadingPosition: _loadingBalance,
-                    onRefresh: _load,
+                    loading: _loading && _stats == null,
+                    loadingPosition: _loading || _loadingBalance,
+                    onRefresh: () => _load(refresh: true),
                   ),
                 ],
               ),
@@ -189,15 +188,17 @@ class _TransactionsScreenState extends State<TransactionsScreen>
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool refresh = false}) async {
     if (!mounted) return;
     final request = ++_request;
     setState(() {
       _loading = true;
-      _stats = null;
-      _report = null;
-      _position = null;
-      _grouped = [];
+      if (!refresh) {
+        _stats = null;
+        _report = null;
+        _position = null;
+        _grouped = [];
+      }
       _loadingBalance = false;
     });
     try {
@@ -207,11 +208,13 @@ class _TransactionsScreenState extends State<TransactionsScreen>
       if (!mounted || request != _request) return;
       setState(() {
         _stats = stats;
+        _report = null;
+        if (_shown != 1) _position = null;
         _grouped = groupByDate(buildTimeline(stats.orders, stats.transactions));
         _previous = null;
         _loading = false;
       });
-      if (_shown == 1) await _loadBalance();
+      if (_shown == 1) await _loadBalance(refresh: refresh);
       if (mounted && stats.isEmpty && request == _request) {
         final previous = await TransactionService.previousMonthWithActivity(_month);
         if (mounted && request == _request) {
@@ -221,6 +224,14 @@ class _TransactionsScreenState extends State<TransactionsScreen>
     } catch (_) {
       if (mounted && request == _request) {
         setState(() => _loading = false);
+        if (refresh && _stats != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Gagal memperbarui transaksi.'),
+              action: SnackBarAction(label: 'Coba Lagi', onPressed: () => _load(refresh: true)),
+            ),
+          );
+        }
       }
     }
   }
@@ -241,20 +252,12 @@ class _TransactionsScreenState extends State<TransactionsScreen>
     if (mounted && date != null) _select(date);
   }
 
-  void _openInput(TransactionType type) {
-    AppSheetFrame.show<void>(
-      context,
-      (_) => TransactionInputSheet(
-        type: type,
-        onSaved: (date) {
-          if (!mounted) return;
-          if (!DateUtils.isSameMonth(_month, date)) _expanded.clear();
-          _month = DateTime(date.year, date.month);
-          _expanded.add(date);
-          _load();
-        },
-      ),
-    );
+  void _onTransactionSaved(DateTime date) {
+    if (!mounted) return;
+    if (!DateUtils.isSameMonth(_month, date)) _expanded.clear();
+    _month = DateTime(date.year, date.month);
+    _expanded.add(date);
+    _load();
   }
 
   void _onTapEntry(TimelineEntry entry) => AppSheetFrame.show<void>(
@@ -271,13 +274,14 @@ class _TransactionsScreenState extends State<TransactionsScreen>
     return Stack(
       children: [
         RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: () => _load(refresh: true),
           child: ListView.builder(
             key: ValueKey(_month),
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
             itemCount: _grouped.isEmpty ? 1 : _grouped.length,
             itemBuilder: (_, i) {
+              if (_loading && _stats == null) return const EntryListSkeleton();
               if (_grouped.isEmpty) return _empty(current);
               final (date, entries) = _grouped[i];
               return _DateSection(
@@ -294,25 +298,14 @@ class _TransactionsScreenState extends State<TransactionsScreen>
             },
           ),
         ),
-        Positioned(
-          right: 20,
-          bottom: 16,
-          left: 20,
-          top: 0,
-          child: Align(
-            alignment: Alignment.bottomRight,
-            child: TransactionFab(onPick: _openInput),
-          ),
-        ),
+        Positioned(right: 20, bottom: 16, child: TransactionFab(onSaved: _onTransactionSaved)),
       ],
     );
   }
 
   Widget _empty(bool current) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 60),
-    child: _loading
-        ? const Center(child: CircularProgressIndicator())
-        : _stats == null
+    child: _stats == null
         ? ReportLoadState('Gagal memuat transaksi', onRetry: _load)
         : Column(
             children: [

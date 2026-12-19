@@ -1,5 +1,19 @@
 # Supabase Kara Coffee
 
+## Foto profil — unggahan ditolak (403)
+
+Untuk aplikasi yang mengunggah `<uuid>.<versi>.jpg` atau `.png`, jalankan
+[20261219_avatar_storage.sql](migrations/20261219_avatar_storage.sql) **sekali**
+di SQL Editor proyek yang dipakai aplikasi. Policy baru hanya berlaku di
+bucket `avatars`, tanpa menonaktifkan RLS atau mengubah policy lama.
+Unggahan memakai `INSERT`; pembersihan foto lama memakai `SELECT` dan `DELETE`.
+
+Jalankan [verify_avatar_storage.sql](scripts/verify_avatar_storage.sql).
+Semua kolom boolean seharusnya `true`. Jika `restrictive_insert_policies`
+berisi nama policy, periksa syaratnya di Storage → Policies: policy `RESTRICTIVE`
+tetap harus dipenuhi. Aplikasi memakai URL publik untuk menampilkan foto.
+Uji mengganti foto dua kali berturut-turut dengan akun yang sama.
+
 ## Laporan dan saldo usaha
 
 Laporan admin menggunakan skema operasional kasir yang ada, tanpa migrasi

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../theme/app_theme.dart';
 import '../../../widgets/app_button.dart';
+import '../../../widgets/app_skeleton.dart';
 import '../../../widgets/product_item_card.dart' show formatIdr;
 
 /// Tanda ditampilkan di luar nominal agar pemisah ribuan tetap tepat.
@@ -166,11 +167,69 @@ class ReportListToggle extends StatelessWidget {
   );
 }
 
+class ReportSkeleton extends StatelessWidget {
+  const ReportSkeleton(this.label, {super.key, this.sections = 2, this.fields = 0, this.summary});
+
+  final String label;
+  final int sections;
+  final int fields;
+  final Widget? summary;
+
+  @override
+  Widget build(BuildContext context) => AppSkeleton(
+    label: label,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 16,
+      children: [
+        for (var section = 0; section < sections; section++)
+          ReportSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 16,
+              children: [
+                Row(
+                  spacing: 8,
+                  children: [
+                    const SkeletonBlock(width: 20, height: 20),
+                    Expanded(child: SkeletonLine(section == 0 ? 0.6 : 0.45, height: 16)),
+                  ],
+                ),
+                if (section == 0 && sections > 1) ...[
+                  summary ?? const SkeletonLine(0.56, height: 26),
+                  const Divider(height: 1),
+                ],
+                for (final fraction in [0.62, 0.84, if (fields == 0) 0.68])
+                  Row(
+                    children: [
+                      Expanded(child: SkeletonLine(fraction)),
+                      const SkeletonBlock(width: 82, height: 13),
+                    ],
+                  ),
+                const Divider(height: 1),
+                const Row(
+                  children: [
+                    Expanded(child: SkeletonLine(0.65, height: 15)),
+                    SkeletonBlock(width: 94, height: 16),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        for (var i = 0; i < fields; i++) ...[
+          const SkeletonLine(0.48),
+          const SkeletonBlock(width: double.infinity, height: 52, radius: 14),
+        ],
+      ],
+    ),
+  );
+}
+
 class ReportLoadState extends StatelessWidget {
   final String message;
-  final VoidCallback? onRetry;
+  final VoidCallback onRetry;
 
-  const ReportLoadState(this.message, {super.key, this.onRetry});
+  const ReportLoadState(this.message, {super.key, required this.onRetry});
 
   @override
   Widget build(BuildContext context) {
@@ -178,25 +237,20 @@ class ReportLoadState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (onRetry == null)
-            const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2))
-          else
-            const Icon(Icons.error_outline_rounded, size: 48, color: AppColors.border),
+          const Icon(Icons.error_outline_rounded, size: 48, color: AppColors.border),
           const SizedBox(height: 12),
           Text(
             message,
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 14, color: AppColors.primaryLight),
           ),
-          if (onRetry != null) ...[
-            const SizedBox(height: 12),
-            AppButton(
-              label: 'Coba Lagi',
-              size: AppButtonSize.md,
-              isFullWidth: false,
-              onPressed: onRetry,
-            ),
-          ],
+          const SizedBox(height: 12),
+          AppButton(
+            label: 'Coba Lagi',
+            size: AppButtonSize.md,
+            isFullWidth: false,
+            onPressed: onRetry,
+          ),
         ],
       ),
     );

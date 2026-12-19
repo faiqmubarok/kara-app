@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/transaction.dart';
 import '../../services/finance_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../widgets/product_item_card.dart' show formatIdr;
 import 'widgets/financial_report_sections.dart';
 import 'widgets/product_sales_row.dart';
@@ -38,15 +39,29 @@ class _FinanceTabState extends State<FinanceTab> {
     final position = widget.position;
     final sections = <Widget>[
       if (widget.loading)
-        const ReportSectionCard(child: ReportLoadState('Memuat statistik…'))
+        ReportSkeleton(
+          'Memuat statistik',
+          summary: _MetricGrid([
+            for (var i = 0; i < 4; i++)
+              const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  SkeletonLine(0.58),
+                  SkeletonLine(0.82, height: 16),
+                  SkeletonLine(0.64, height: 11),
+                ],
+              ),
+          ]),
+        )
       else if (stats == null)
         ReportSectionCard(
           child: ReportLoadState('Gagal memuat statistik', onRetry: widget.onRefresh),
         )
       else ...[
         ..._statistics(stats),
-        if (widget.loadingPosition)
-          const ReportSectionCard(child: ReportLoadState('Memuat posisi uang…'))
+        if (widget.loadingPosition && position == null)
+          const ReportSkeleton('Memuat posisi uang', sections: 1)
         else if (position == null)
           ReportSectionCard(
             child: ReportLoadState('Gagal memuat posisi uang', onRetry: widget.onRefresh),
@@ -136,35 +151,21 @@ class _StatsCard extends StatelessWidget {
       title: 'Statistik Periode',
       child: Column(
         children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final twoColumns = width >= MediaQuery.textScalerOf(context).scale(15) * 20;
-              final metrics = [
-                _Metric('Omzet', stats.revenue, '${stats.orderCount} transaksi'),
-                _Metric(
-                  'Laba Kotor',
-                  stats.grossProfit,
-                  'Margin ${stats.grossMargin.toStringAsFixed(1)}%',
-                ),
-                _Metric('Pengeluaran', flow.expenses, 'Di luar penarikan', color: AppColors.danger),
-                _Metric(
-                  'Perubahan Saldo',
-                  flow.change,
-                  'Uang masuk − keluar',
-                  color: flow.change < 0 ? AppColors.danger : AppColors.primary,
-                ),
-              ];
-              return Wrap(
-                spacing: 12,
-                runSpacing: 16,
-                children: [
-                  for (final metric in metrics)
-                    SizedBox(width: twoColumns ? (width - 12) / 2 : width, child: metric),
-                ],
-              );
-            },
-          ),
+          _MetricGrid([
+            _Metric('Omzet', stats.revenue, '${stats.orderCount} transaksi'),
+            _Metric(
+              'Laba Kotor',
+              stats.grossProfit,
+              'Margin ${stats.grossMargin.toStringAsFixed(1)}%',
+            ),
+            _Metric('Pengeluaran', flow.expenses, 'Di luar penarikan', color: AppColors.danger),
+            _Metric(
+              'Perubahan Saldo',
+              flow.change,
+              'Uang masuk − keluar',
+              color: flow.change < 0 ? AppColors.danger : AppColors.primary,
+            ),
+          ]),
           const Divider(height: 24),
           ReportInfoRow('HPP terjual', reportIdr(stats.totalCost)),
           ReportInfoRow('Item terjual', '${stats.itemsSold} item'),
@@ -174,6 +175,27 @@ class _StatsCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MetricGrid extends StatelessWidget {
+  const _MetricGrid(this.metrics);
+  final List<Widget> metrics;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final twoColumns = width >= MediaQuery.textScalerOf(context).scale(15) * 20;
+      return Wrap(
+        spacing: 12,
+        runSpacing: 16,
+        children: [
+          for (final metric in metrics)
+            SizedBox(width: twoColumns ? (width - 12) / 2 : width, child: metric),
+        ],
+      );
+    },
+  );
 }
 
 class _Metric extends StatelessWidget {

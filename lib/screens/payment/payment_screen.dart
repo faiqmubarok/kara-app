@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../../helpers/thousand_separator_formatter.dart';
 import '../../models/cart_item.dart';
 import '../../models/order.dart';
 import '../../models/promo.dart';
@@ -120,7 +120,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   void _setCash(double amount) => setState(() {
     _cashPaid = amount;
-    _cashCtrl.text = amount.toStringAsFixed(0);
+    final text = formatRupiahInput(amount);
+    _cashCtrl.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
   });
 
   Future<void> _confirm() async {
@@ -155,9 +159,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
       setState(() => _processing = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(error is BusinessDayClosed
-            ? 'Kas sudah ditutup. Pesanan baru bisa dibuat mulai pukul 06.00 WIB.'
-            : 'Pesanan belum terkonfirmasi. Periksa koneksi dan daftar pesanan sebelum mencoba lagi.'),
+          content: Text(
+            error is BusinessDayClosed
+                ? 'Kas sudah ditutup. Pesanan baru bisa dibuat mulai pukul 06.00 WIB.'
+                : 'Pesanan belum terkonfirmasi. Periksa koneksi dan daftar pesanan sebelum mencoba lagi.',
+          ),
           backgroundColor: AppColors.dangerText,
           behavior: SnackBarBehavior.floating,
         ),
@@ -444,46 +450,42 @@ class _PaymentScreenState extends State<PaymentScreen> {
       children: [
         const SizedBox(height: 12),
         _sectionTitle('Uang Diterima'),
-const SizedBox(height: 12),
-GridView.count(
-  crossAxisCount: 2,
-  shrinkWrap: true,
-  physics: const NeverScrollableScrollPhysics(),
-  crossAxisSpacing: 8,
-  mainAxisSpacing: 8,
-  childAspectRatio: 3, // atur tinggi tombol: makin besar angka, makin pendek
-  children: [
-    AppButton(
-      label: 'Uang Pas',
-      size: AppButtonSize.md,
-      variant: _cashPaid == _total
-          ? AppButtonVariant.primary
-          : AppButtonVariant.outline,
-      onPressed: () => _setCash(_total),
-    ),
-    ...quick.map(
-      (a) => AppButton(
-        label: formatIdr(a),
-        size: AppButtonSize.md,
-        variant: _cashPaid == a
-            ? AppButtonVariant.primary
-            : AppButtonVariant.outline,
-        onPressed: () => _setCash(a),
-      ),
-    ),
-  ],
-),
+        const SizedBox(height: 12),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          childAspectRatio: 3, // atur tinggi tombol: makin besar angka, makin pendek
+          children: [
+            AppButton(
+              label: 'Uang Pas',
+              size: AppButtonSize.md,
+              variant: _cashPaid == _total ? AppButtonVariant.primary : AppButtonVariant.outline,
+              onPressed: () => _setCash(_total),
+            ),
+            ...quick.map(
+              (a) => AppButton(
+                label: formatIdr(a),
+                size: AppButtonSize.md,
+                variant: _cashPaid == a ? AppButtonVariant.primary : AppButtonVariant.outline,
+                onPressed: () => _setCash(a),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         TextField(
           controller: _cashCtrl,
           keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          inputFormatters: rupiahInputFormatters,
           decoration: _inputDecoration(
             label: 'Nominal lainnya',
             prefixText: 'Rp ',
             hasError: cashError,
           ),
-          onChanged: (v) => setState(() => _cashPaid = double.tryParse(v)),
+          onChanged: (v) => setState(() => _cashPaid = parseRupiahInput(v)),
         ),
         if (cashError) _fieldError('Uang yang diterima belum cukup'),
         const SizedBox(height: 12),
@@ -600,6 +602,7 @@ GridView.count(
     required Color fg,
   }) {
     return Container(
+      width: double.infinity,
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
@@ -607,16 +610,22 @@ GridView.count(
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: border),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
         children: [
           Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, color: fg, size: 18),
               const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: fg),
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: fg),
+                ),
               ),
             ],
           ),

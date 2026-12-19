@@ -24,6 +24,10 @@ void main() {
   var profileUsername = 'staff_01';
   var loginStatus = 200;
   var offline = false;
+  var metadata = <String, dynamic>{};
+  var rejectAvatarUpdate = false;
+  final uploaded = <String>{};
+  final removed = <String>[];
 
   setUpAll(() async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -50,16 +54,36 @@ void main() {
           headers: {'content-type': 'application/json'},
         );
 
+        const avatarPrefix = '/storage/v1/object/avatars/';
+        if (request.url.path.startsWith(avatarPrefix) && request.method == 'POST') {
+          final path = request.url.path.substring(avatarPrefix.length);
+          if (!uploaded.add(path)) {
+            return json({'message': 'Tidak ada izin menimpa foto', 'statusCode': 403}, 403);
+          }
+          return json({'Key': 'avatars/$path'});
+        }
         switch (request.url.path) {
+          case '/storage/v1/object/avatars':
+            removed.addAll(List<String>.from(jsonDecode(request.body)['prefixes']));
+            return json({'message': 'Tidak ada izin hapus', 'statusCode': 403}, 403);
           case '/functions/v1/login-username':
             if (loginStatus != 200) {
               return json({'code': 'invalid_credentials', 'message': user['email']}, loginStatus);
             }
             return json(tokens);
           case '/auth/v1/user':
-            return json(user);
+            if (request.method == 'PUT') {
+              if (rejectAvatarUpdate) return json({'message': 'Profil ditolak'}, 422);
+              metadata.addAll(jsonDecode(request.body)['data'] as Map<String, dynamic>);
+            }
+            return json({...user, 'user_metadata': metadata});
           case '/auth/v1/token':
-            return json({...tokens, 'user': user, 'token_type': 'bearer', 'expires_in': 3600});
+            return json({
+              ...tokens,
+              'user': {...user, 'user_metadata': metadata},
+              'token_type': 'bearer',
+              'expires_in': 3600,
+            });
           case '/rest/v1/profiles':
             return json({
               'id': user['id'],
@@ -80,6 +104,10 @@ void main() {
     requests.clear();
     loginStatus = 200;
     offline = false;
+    metadata = Map<String, dynamic>.from(user['user_metadata'] as Map);
+    rejectAvatarUpdate = false;
+    uploaded.clear();
+    removed.clear();
     profileUsername = 'staff_01';
   });
 
@@ -108,6 +136,49 @@ void main() {
     expect((await AuthService.restoreSession())?.id, profile.id);
     await AuthService.signOut();
     expect(await AuthService.restoreSession(), isNull);
+  });
+
+  test('Ganti foto berulang tanpa izin timpa atau hapus, termasuk URL lama', () async {
+    final oldPath = '${user['id']}.jpg';
+    metadata['avatar_url'] = 'https://test.invalid/storage/v1/object/public/avatars/$oldPath?t=123';
+    uploaded.add(oldPath);
+    await signIn();
+    addTearDown(AuthService.signOut);
+    final first = await AuthService.uploadAvatarBytes([1, 2, 3], 'jpg');
+    final second = await AuthService.uploadAvatarBytes([4, 5, 6], 'jpg');
+    final last = await AuthService.uploadAvatarBytes([7, 8, 9], 'png');
+
+    expect(uploaded, hasLength(4));
+    expect(removed, [
+      oldPath,
+      Uri.parse(first.avatarUrl!).pathSegments.last,
+      Uri.parse(second.avatarUrl!).pathSegments.last,
+    ]);
+    expect(last.avatarUrl, endsWith('.png'));
+    expect(last.displayName, 'Staff');
+    expect((await AuthService.restoreSession())?.avatarUrl, last.avatarUrl);
+    final uploads = requests.where((r) => r.url.path.startsWith('/storage/') && r.method == 'POST');
+    expect(uploads.map((r) => r.headers['x-upsert']), everyElement('false'));
+  });
+
+  test('Foto pertama tetap aktif jika penyimpanan profil pengganti gagal', () async {
+    final initial = await signIn();
+    addTearDown(AuthService.signOut);
+    expect(initial.avatarUrl, isNull);
+    final first = await AuthService.uploadAvatarBytes([1, 2], 'jpg');
+    rejectAvatarUpdate = true;
+    await expectLater(AuthService.uploadAvatarBytes([3, 4], 'jpg'), throwsA(isA<AuthException>()));
+    expect((await AuthService.restoreSession())?.avatarUrl, first.avatarUrl);
+    expect(removed, [uploaded.last]);
+    expect(removed, isNot(contains(Uri.parse(first.avatarUrl!).pathSegments.last)));
+  });
+
+  test('URL dari metadata tidak bisa menghapus avatar akun lain', () async {
+    metadata['avatar_url'] = 'https://test.invalid/storage/v1/object/public/avatars/other.jpg';
+    await signIn();
+    addTearDown(AuthService.signOut);
+    await AuthService.uploadAvatarBytes([1, 2], 'png');
+    expect(removed, isEmpty);
   });
 
   if (usernameLogin) {
