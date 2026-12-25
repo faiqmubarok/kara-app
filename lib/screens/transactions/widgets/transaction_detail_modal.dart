@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../helpers/date_helper.dart';
 import '../../../models/transaction.dart';
+import '../../../models/cash.dart';
+import '../../../services/cash_service.dart';
 import '../../../services/transaction_service.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ui_extensions.dart';
@@ -9,6 +11,9 @@ import '../../../widgets/app_button.dart';
 import '../../../widgets/app_sheet_frame.dart';
 import '../../../widgets/app_text_field.dart';
 import '../../../widgets/product_item_card.dart' show formatIdr;
+import 'cash_category_field.dart';
+import 'cash_forms.dart';
+import 'expense_review.dart';
 import 'report_section_card.dart';
 
 /// Bottom modal untuk melihat detail & membatalkan transaksi.
@@ -16,7 +21,13 @@ class TransactionDetailModal extends StatelessWidget {
   final AppTransaction tx;
   final VoidCallback onCancelled;
 
-  const TransactionDetailModal({super.key, required this.tx, required this.onCancelled});
+  final bool cashier;
+  const TransactionDetailModal({
+    super.key,
+    required this.tx,
+    required this.onCancelled,
+    this.cashier = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -69,17 +80,36 @@ class TransactionDetailModal extends StatelessWidget {
             ],
             const Divider(height: 24),
             ReportInfoRow(
+              'Kantong',
+              CashAccount.forTransaction(tx).label,
+              icon: Icons.account_balance_wallet_outlined,
+            ),
+            ReportInfoRow(
               'Metode pembayaran',
               tx.paymentMethod.uiLabel,
               icon: tx.paymentMethod.uiIcon,
             ),
-            ReportInfoRow('Tanggal transaksi', formatBusinessDateShort(tx.transactionDate)),
+            if (!DateUtils.isSameDay(tx.transactionDate, tx.businessDate))
+              ReportInfoRow('Tanggal transaksi', formatBusinessDateShort(tx.transactionDate)),
             ReportInfoRow('Tanggal bisnis', formatBusinessDateShort(tx.businessDate)),
             ReportInfoRow('Dicatat pada', formatDateTimeWib(tx.createdAt)),
+            ReportInfoRow('Oleh', tx.creator),
+            if (tx.type == TransactionType.expense && tx.feeFor == null)
+              ExpenseReview(tx: tx, cashier: cashier, onChanged: onCancelled),
+            if (tx.feeFor != null) ReportInfoRow('Kategori', CashCategory.fee.label),
+            if (tx.type == TransactionType.income) ...[
+              ReportInfoRow('Kategori', tx.category ?? 'Belum dipilih'),
+              if (tx.isActive && !cashier)
+                TextButton.icon(
+                  onPressed: () => _classify(context),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: Text(tx.category == null ? 'Pilih kategori' : 'Ubah kategori'),
+                ),
+            ],
           ],
         ),
       ),
-      footer: tx.isActive
+      footer: tx.isActive && !cashier && tx.feeFor == null
           ? AppButton(
               label: 'Batalkan Transaksi',
               variant: AppButtonVariant.danger,
@@ -95,6 +125,35 @@ class TransactionDetailModal extends StatelessWidget {
     );
   }
 
+  Future<void> _classify(BuildContext context) async {
+    var category = tx.classification;
+    final saved = await AppSheetFrame.show<bool>(
+      context,
+      (_) => StatefulBuilder(
+        builder: (_, setState) => CashActionSheet(
+          title: 'Kategori pemasukan',
+          submit: 'Simpan',
+          children: [
+            ReportInfoRow(tx.description, reportIdr(tx.amount)),
+            CashCategoryField(
+              type: tx.type,
+              selected: category,
+              onChanged: (v) => setState(() => category = v),
+            ),
+          ],
+          action: () async {
+            if (category == null) throw const FormatException('Pilih kategori pemasukan.');
+            await TransactionService.review(tx, 'classified', reason: '', category: category);
+          },
+        ),
+      ),
+    );
+    if (saved == true && context.mounted) {
+      Navigator.pop(context);
+      onCancelled();
+    }
+  }
+
   Future<void> _confirmCancel(BuildContext context) async {
     final reason = await showDialog<String>(
       context: context,
@@ -102,19 +161,13 @@ class TransactionDetailModal extends StatelessWidget {
     );
     if (reason == null) return;
     try {
-      await TransactionService.cancel(
-        tx.id,
-        reason: reason.isEmpty ? 'Dibatalkan oleh admin' : reason,
-      );
+      await TransactionService.review(tx, 'cancelled', reason: reason);
       if (context.mounted) Navigator.pop(context);
       onCancelled();
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Gagal membatalkan transaksi: $e'),
-          behavior: SnackBarBehavior.floating,
-        ),
+        SnackBar(content: Text(CashService.message(e)), behavior: SnackBarBehavior.floating),
       );
     }
   }
@@ -157,8 +210,9 @@ class _CancelDialogState extends State<_CancelDialog> {
           ),
           const SizedBox(height: 16),
           AppTextField(
-            label: 'Alasan pembatalan (opsional)',
+            label: 'Alasan pembatalan *',
             controller: _reason,
+            onChanged: (_) => setState(() {}),
             textCapitalization: TextCapitalization.sentences,
           ),
         ],
@@ -166,7 +220,9 @@ class _CancelDialogState extends State<_CancelDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Kembali')),
         TextButton(
-          onPressed: () => Navigator.pop(context, _reason.text.trim()),
+          onPressed: _reason.text.trim().isEmpty
+              ? null
+              : () => Navigator.pop(context, _reason.text.trim()),
           child: const Text(
             'Ya, Batalkan',
             style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),

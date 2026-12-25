@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../helpers/date_helper.dart';
 import '../../../models/transaction.dart';
 import '../../../theme/app_theme.dart';
 import '../../../widgets/app_sheet_frame.dart';
+import 'cash_forms.dart';
 import 'transaction_input_sheet.dart';
 
 class TransactionFab extends StatelessWidget {
@@ -19,7 +21,7 @@ class TransactionFab extends StatelessWidget {
     foregroundColor: AppColors.onPrimary,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     onPressed: () =>
-        AppSheetFrame.show<void>(context, (_) => _NewTransactionSheet(onSaved: onSaved)),
+        AppSheetFrame.show<bool>(context, (_) => _NewTransactionSheet(onSaved: onSaved)),
     child: const Icon(Icons.add, size: 28),
   );
 }
@@ -35,6 +37,7 @@ class _NewTransactionSheet extends StatefulWidget {
 
 class _NewTransactionSheetState extends State<_NewTransactionSheet> {
   TransactionType? _selected;
+  bool _transfer = false;
 
   void _select(TransactionType type) {
     HapticFeedback.selectionClick();
@@ -44,7 +47,9 @@ class _NewTransactionSheetState extends State<_NewTransactionSheet> {
   @override
   Widget build(BuildContext context) {
     final type = _selected;
-    final content = type == null
+    final content = _transfer
+        ? TransferSheet(onSaved: () => widget.onSaved(todayBusinessDate()))
+        : type == null
         ? AppSheetFrame(
             title: 'Tambah Transaksi',
             body: LayoutBuilder(builder: _buildChoices),
@@ -80,16 +85,39 @@ class _NewTransactionSheetState extends State<_NewTransactionSheet> {
           _TypeCard(TransactionType.expense, onPick: _select),
         ],
         _TypeCard(TransactionType.ownerWithdrawal, onPick: _select),
+        _TypeCard.transfer(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => _transfer = true);
+          },
+        ),
       ],
     );
   }
 }
 
 class _TypeCard extends StatelessWidget {
-  const _TypeCard(this.type, {required this.onPick, this.vertical = false});
+  _TypeCard(
+    TransactionType type, {
+    required ValueChanged<TransactionType> onPick,
+    this.vertical = false,
+  }) : title = type.label,
+       symbol = type.icon,
+       color = type.color,
+       background = type.bgColor,
+       onTap = (() => onPick(type));
 
-  final TransactionType type;
-  final ValueChanged<TransactionType> onPick;
+  const _TypeCard.transfer({required this.onTap})
+    : title = 'Pindah Kas',
+      symbol = Icons.swap_horiz,
+      color = AppColors.primary,
+      background = AppColors.background,
+      vertical = false;
+
+  final String title;
+  final IconData symbol;
+  final Color color, background;
+  final VoidCallback onTap;
   final bool vertical;
 
   @override
@@ -97,11 +125,11 @@ class _TypeCard extends StatelessWidget {
     final icon = Ink(
       width: 44,
       height: 44,
-      decoration: BoxDecoration(color: type.bgColor, borderRadius: BorderRadius.circular(12)),
-      child: Icon(type.icon, size: 22, color: type.color),
+      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(12)),
+      child: Icon(symbol, size: 22, color: color),
     );
     final label = Text(
-      type.label,
+      title,
       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.primary),
     );
     const arrow = Icon(Icons.chevron_right_rounded, size: 20, color: AppColors.subtle);
@@ -116,9 +144,9 @@ class _TypeCard extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => onPick(type),
+          onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: vertical ? 14 : 10),
             child: vertical
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

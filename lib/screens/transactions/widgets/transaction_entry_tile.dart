@@ -3,11 +3,132 @@ import 'package:flutter/material.dart';
 import '../../../helpers/date_helper.dart';
 import '../../../models/order.dart';
 import '../../../models/timeline_entry.dart';
+import '../../../models/transaction.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ui_extensions.dart';
 import '../../../widgets/app_badge.dart';
 import '../../../widgets/app_skeleton.dart';
 import 'report_section_card.dart';
+
+class TransactionDaySection extends StatelessWidget {
+  final DateTime date;
+  final int? count;
+  final int pending;
+  final Widget? summary;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final VoidCallback? onReportTap;
+  final Iterable<Widget> children;
+
+  const TransactionDaySection({
+    super.key,
+    required this.date,
+    this.count,
+    this.pending = 0,
+    this.summary,
+    required this.expanded,
+    required this.onToggle,
+    this.onReportTap,
+    required this.children,
+  }) : assert((count == null) != (summary == null));
+
+  @override
+  Widget build(BuildContext context) {
+    final soft = AppColors.border.withValues(alpha: 0.35);
+    return Column(
+      children: [
+        Semantics(
+          expanded: expanded,
+          button: true,
+          child: InkWell(
+            onTap: onToggle,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          formatBusinessDate(date),
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 4),
+                        summary ??
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  '$count transaksi',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppColors.primaryLight,
+                                  ),
+                                ),
+                                if (pending > 0)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: soft,
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      '$pending diproses',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.primaryLight,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                      ],
+                    ),
+                  ),
+                  if (onReportTap != null)
+                    TextButton.icon(
+                      onPressed: onReportTap,
+                      icon: const Icon(Icons.bar_chart_rounded, size: 16),
+                      label: const Text('Laporan'),
+                      style: TextButton.styleFrom(
+                        backgroundColor: soft,
+                        foregroundColor: AppColors.primaryLight,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(48, 32),
+                        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: expanded ? 0.5 : 0,
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    child: const Icon(
+                      Icons.expand_more_rounded,
+                      size: 22,
+                      color: AppColors.primaryLight,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (expanded) ...[
+          const SizedBox(height: 2),
+          ...children,
+        ] else
+          Divider(height: 1, thickness: 0.5, color: AppColors.border.withValues(alpha: 0.6)),
+      ],
+    );
+  }
+}
 
 class TransactionEntryTile extends StatelessWidget {
   final TimelineEntry entry;
@@ -17,6 +138,18 @@ class TransactionEntryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (entry) {
+    TransferEntry(:final transfer) => EntryCard(
+      onTap: onTap,
+      cancelled: false,
+      icon: Icons.swap_horiz,
+      iconColor: AppColors.primary,
+      iconBg: AppColors.background,
+      title: transfer.label,
+      subtitle: '${formatTimeWib(transfer.createdAt)} • ${transfer.actor}',
+      amount: reportIdr(transfer.amount),
+      methodIcon: Icons.swap_horiz,
+      methodLabel: entry.paymentMethodLabel,
+    ),
     OrderEntry(:final order) => EntryCard(
       onTap: onTap,
       cancelled: order.status == OrderStatus.cancelled,
@@ -37,10 +170,19 @@ class TransactionEntryTile extends StatelessWidget {
       iconColor: tx.type.color,
       iconBg: tx.type.bgColor,
       title: tx.description,
-      subtitle: '${formatTimeWib(tx.createdAt)}  •  ${tx.type.label}',
+      subtitle:
+          '${formatTimeWib(tx.createdAt)}  •  ${tx.type.label}${tx.actor == null ? '' : ' · ${tx.creator}'}',
       amount: reportIdr(tx.signedAmount, signed: true),
       methodIcon: tx.paymentMethod.uiIcon,
       methodLabel: tx.paymentMethod.uiLabel,
+      badge: tx.isCancelled || tx.type == TransactionType.ownerWithdrawal
+          ? null
+          : Text(
+              tx.reviewStatus != null && tx.reviewStatus != 'verified'
+                  ? tx.reviewLabel
+                  : tx.classification?.label ?? 'Belum berkategori',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
     ),
   };
 }
@@ -103,7 +245,7 @@ class EntryListSkeleton extends StatelessWidget {
 }
 
 class EntryCard extends StatelessWidget {
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool cancelled;
   final IconData icon;
   final Color iconColor;

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../models/product.dart';
 import 'product_badge_service.dart';
 
@@ -31,7 +33,7 @@ class ProductService {
 
   static Future<List<Product>> fetchAll({String? categoryId}) async {
     var query = _sb
-        .from('products')
+        .from('pos_products')
         .select(_select)
         .filter('deleted_at', 'is', null)
         .order('created_at', ascending: false);
@@ -48,11 +50,7 @@ class ProductService {
   // ── Create ────────────────────────────────────────────────────────────────
 
   static Future<Product> create(Product product) async {
-    final data = await _sb
-        .from('products')
-        .insert(_toRow(product))
-        .select(_select)
-        .single();
+    final data = await _sb.from('products').insert(_toRow(product)).select(_select).single();
     return _fromRow(data);
   }
 
@@ -81,12 +79,13 @@ class ProductService {
   // ── Upload image ──────────────────────────────────────────────────────────
 
   /// Upload gambar produk ke bucket "product-images", return public URL.
-  static Future<String> uploadImage(
-      Uint8List bytes, String productId, String ext) async {
+  static Future<String> uploadImage(Uint8List bytes, String productId, String ext) async {
     final contentType = ext == 'png' ? 'image/png' : 'image/jpeg';
     final path = '$productId.$ext';
 
-    await _sb.storage.from('product-images').uploadBinary(
+    await _sb.storage
+        .from('product-images')
+        .uploadBinary(
           path,
           bytes,
           fileOptions: FileOptions(contentType: contentType, upsert: true),
@@ -114,16 +113,15 @@ class ProductService {
   }
 
   static Map<String, dynamic> _toRow(Product p) => {
-        'name': p.name,
-        'description': p.description,
-        'price': p.price,
-        'cost_price': p.costPrice,
-        'image_url': p.imageUrl,
-        'category_id': p.categoryId,
-        'variant_groups':
-            p.variantGroups.map((g) => g.toJson()).toList(),
-        'add_ons': p.addOns.map((a) => a.toJson()).toList(),
-      };
+    'name': p.name,
+    'description': p.description,
+    'price': p.price,
+    'cost_price': p.costPrice,
+    'image_url': p.imageUrl,
+    'category_id': p.categoryId,
+    'variant_groups': p.variantGroups.map((g) => g.toJson()).toList(),
+    'add_ons': p.addOns.map((a) => a.toJson()).toList(),
+  };
 
   static List<VariantGroup> _parseVariantGroups(dynamic raw) {
     if (raw == null) return [];

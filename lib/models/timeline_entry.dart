@@ -1,4 +1,5 @@
 import 'order.dart';
+import 'cash.dart';
 import 'transaction.dart';
 
 /// Sealed class untuk item di timeline gabungan (order + transaksi).
@@ -37,11 +38,26 @@ final class TransactionEntry extends TimelineEntry {
   String get paymentMethodLabel => tx.paymentMethod.label;
 }
 
-/// Merge + sort dua list ke timeline gabungan, terbaru di atas.
-List<TimelineEntry> buildTimeline(List<Order> orders, List<AppTransaction> transactions) {
+final class TransferEntry extends TimelineEntry {
+  final CashTransfer transfer;
+  TransferEntry(this.transfer);
+  @override
+  DateTime get createdAt => transfer.createdAt;
+  @override
+  DateTime get businessDate => transfer.businessDate;
+  @override
+  String get paymentMethodLabel => 'Pindah Kas';
+}
+
+List<TimelineEntry> buildTimeline(
+  List<Order> orders,
+  List<AppTransaction> transactions, [
+  List<CashTransfer> transfers = const [],
+]) {
   final entries = <TimelineEntry>[
     ...orders.map(OrderEntry.new),
     ...transactions.map(TransactionEntry.new),
+    ...transfers.map(TransferEntry.new),
   ];
   entries.sort((a, b) => b.createdAt.compareTo(a.createdAt));
   return entries;

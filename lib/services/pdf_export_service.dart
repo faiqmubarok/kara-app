@@ -8,9 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../helpers/date_helper.dart';
 import '../models/cashier_daily_summary.dart';
-import '../models/daily_cash_record.dart';
 import 'business_query.dart';
-import 'daily_cash_service.dart';
 import 'finance_service.dart';
 import 'reports/daily_report_pdf.dart';
 import 'reports/monthly_report_pdf.dart';
@@ -25,8 +23,7 @@ class PdfExportService {
     required Rect shareOrigin,
   }) async {
     final stats = report.stats;
-    final records = await DailyCashService.finalizedForPeriod(stats.from, stats.to, drawer: drawer);
-    final bytes = await buildPdf(report, records, drawer: drawer);
+    final bytes = await buildPdf(report, drawer: drawer);
     final date = dateKey(stats.from);
     final name = drawer == null
         ? 'Kara_Bulanan_${date.substring(0, 7)}.pdf'
@@ -44,11 +41,7 @@ class PdfExportService {
     }
   }
 
-  static Future<Uint8List> buildPdf(
-    FinancialReport report,
-    List<DailyCashRecord> records, {
-    CashierDailySummary? drawer,
-  }) async {
+  static Future<Uint8List> buildPdf(FinancialReport report, {CashierDailySummary? drawer}) async {
     final (logo, regular, bold) = await (
       rootBundle.load('lib/assets/kara-logo.png'),
       rootBundle.load('lib/assets/fonts/Lato-Regular.ttf'),
@@ -56,7 +49,6 @@ class PdfExportService {
     ).wait;
     return compute(_render, (
       report: report,
-      records: records,
       drawer: drawer,
       logo: logo,
       regular: regular,
@@ -68,7 +60,6 @@ class PdfExportService {
   static Future<Uint8List> _render(
     ({
       FinancialReport report,
-      List<DailyCashRecord> records,
       CashierDailySummary? drawer,
       ByteData logo,
       ByteData regular,
@@ -86,7 +77,7 @@ class PdfExportService {
         : formatBusinessDate(stats.from);
     final status = drawer == null
         ? (stats.to == getBusinessDate(data.exported) ? 'Bulan berjalan' : 'Bulan lengkap')
-        : (drawer.isFinalized ? 'Sudah tutup kas' : 'Belum tutup kas');
+        : (drawer.isToday ? 'Hari berjalan' : 'Harian');
     final document = pw.Document(
       title: '$title · $period',
       author: 'Kara Coffee',
@@ -99,9 +90,8 @@ class PdfExportService {
         maxPages: 200,
         header: (_) => reportHeader(logo, title, period, status),
         footer: (ctx) => reportFooter(ctx, period, formatDateTimeWib(data.exported)),
-        build: (_) => drawer == null
-            ? monthlyReportPdf(data.report, data.records)
-            : dailyReportPdf(data.report, drawer, data.records.singleOrNull),
+        build: (_) =>
+            drawer == null ? monthlyReportPdf(data.report) : dailyReportPdf(data.report, drawer),
       ),
     );
     return document.save();

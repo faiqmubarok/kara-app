@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../helpers/date_helper.dart';
+import '../models/cash.dart';
 import '../models/transaction.dart';
 import 'business_query.dart';
 
@@ -13,22 +14,25 @@ class TransactionService {
     required TransactionType type,
     required double amount,
     required String description,
-    required PaymentMethodTx paymentMethod,
+    required CashAccount account,
+    required String id,
+    CashCategory? category,
     DateTime? transactionDate,
   }) async {
     final day = dateKey(transactionDate ?? todayBusinessDate());
     final data = await _sb
-        .from('transactions')
-        .insert({
-          'transaction_type': type.value,
-          'amount': amount,
-          'description': description.trim(),
-          'payment_method': paymentMethod.value,
-          'transaction_date': day,
-          'business_date': day,
-          'created_by': _sb.auth.currentUser?.id,
-        })
-        .select()
+        .rpc(
+          'post_cash_transaction',
+          params: {
+            'p_id': id,
+            'p_type': type.value,
+            'p_amount': amount,
+            'p_description': description.trim(),
+            'p_account': account.code,
+            'p_date': day,
+            'p_category': category?.label,
+          },
+        )
         .single();
     return AppTransaction.fromJson(data);
   }
@@ -41,25 +45,36 @@ class TransactionService {
       fetchBusinessRows(table: 'transactions', from: from, to: to, parse: AppTransaction.fromJson);
 
   static Future<DateTime?> previousMonthWithActivity(DateTime month) async {
-    final (order, tx) = await (
-      previousActivity('orders', month),
+    final dates = await Future.wait([
+      previousActivity('pos_orders', month),
       previousActivity('transactions', month),
-    ).wait;
-    if (order == null) return tx;
-    return tx != null && tx.isAfter(order) ? tx : order;
+      previousActivity('cash_transfers', month),
+    ]);
+    return (dates.nonNulls.toList()..sort()).lastOrNull;
   }
 
-  static Future<AppTransaction> cancel(String id, {required String reason}) async {
-    final data = await _sb
-        .from('transactions')
-        .update({
-          'deleted_at': DateTime.now().toUtc().toIso8601String(),
-          'cancelled_reason': reason.trim(),
-        })
-        .eq('id', id)
-        .isFilter('deleted_at', null)
-        .select()
-        .single();
-    return AppTransaction.fromJson(data);
+  static Future<void> review(
+    AppTransaction tx,
+    String action, {
+    required String reason,
+    String? description,
+    CashCategory? category,
+    double? amount,
+  }) async {
+    await _sb.rpc(
+      'review_cash_transaction',
+      params: {
+        'p_id': tx.id,
+        'p_action': action,
+        'p_reason': reason,
+        'p_description': description,
+        'p_category': category?.label,
+        'p_amount': amount,
+        'p_version': tx.updatedAt.toUtc().toIso8601String(),
+      },
+    );
   }
+
+  static Future<List<Map<String, dynamic>>> reviews(String id) =>
+      _sb.from('cash_reviews').select().eq('transaction_id', id).order('created_at');
 }

@@ -1,5 +1,133 @@
 # Supabase Kara Coffee
 
+## Mutasi bulanan dan laporan laba
+
+**Jika tiga migrasi 24 Desember sudah dijalankan**, siapkan cadangan dan
+hentikan sementara input di semua perangkat, lalu:
+
+1. Jika belum pernah, jalankan [20261225_cash_movements.sql](migrations/20261225_cash_movements.sql).
+   Untuk mengecek, jalankan `select to_regprocedure('public.transfer_cash(uuid,text,text,numeric,numeric,text)');`
+   di SQL Editor. Jika hasilnya bukan `null`, lewati langkah ini.
+2. Jalankan [20261226_monthly_finance.sql](migrations/20261226_monthly_finance.sql) **sekali**.
+   Tidak perlu reset, memasukkan saldo awal, mengubah Vault atau menjadwalkan ulang Cron.
+3. Jalankan [verify_cash_accounts.sql](scripts/verify_cash_accounts.sql) sebagai
+   `postgres`. Hasilnya satu baris dengan 11 kolom bernilai `true`.
+4. Pasang aplikasi baru di perangkat admin dan kasir. Buka **Keuangan →
+   Posisi Uang Saat Ini → Lihat Mutasi Kas**. Riwayat mengikuti bulan laporan,
+   saldo saat ini mengikuti hari bisnis terbaru. Filter **Semua** memuat seluruh
+   kantong termasuk riwayat Bank. Transfer terlihat sekali dan tidak menambah
+   total masuk atau keluar kecuali biayanya. Pilih kantong untuk melihat satu sisi.
+
+**Jika baru dari rilis 17 Desember**, jalankan berurutan [kantong kas](migrations/20261224_cash_accounts.sql),
+[nota](migrations/20261224_expense_receipts.sql), dan [akses POS dan HPP](migrations/20261224_pos_access.sql)
+sebelum langkah 1. Pastikan `products` memakai UUID, `variant_groups` dan `add_ons`
+JSONB. Siapkan pembersihan nota satu kali sesuai panduan di bawah.
+
+### Perhitungan saldo setelah upgrade
+
+- Semua penjualan selesai masuk Kas Kasir untuk tunai atau Kas GoPay untuk QRIS.
+  Transaksi lama tanpa kantong mengikuti metode yang sama. Transaksi dengan
+  kantong eksplisit dan saldo Bank lama tetap mengikuti sumber aslinya.
+- Pengaturan awal, penyesuaian `opening` dan `variance`, hasil tutup kas, serta
+  transfer yang belum dikonfirmasi tetap di database sebagai arsip. Semuanya
+  dikecualikan dari mutasi, saldo dan laporan. Transfer terkonfirmasi tetap dihitung.
+- Saldo dihitung dari seluruh riwayat. Jika uang nyata hanya pernah dimasukkan
+  lewat pengaturan awal dan tidak ada di riwayat, catat **hanya** tambahan modal
+  yang benar lewat Pemasukan. Jangan catat ulang omzet atau modal yang sudah ada.
+  Jika pernah ada serah terima nyata yang belum tercatat, cek dahulu sebelum
+  mencatat perpindahan. Saldo historis dapat negatif; pengeluaran dan transfer
+  baru memerlukan saldo sumber yang cukup termasuk biaya.
+
+### Pembersihan nota
+
+- Simpan token acak panjang khusus job di Edge Functions → Secrets sebagai
+  `RECEIPT_CRON_TOKEN`. Di Vault buat `kara_receipt_cron_token` berisi token
+  yang sama dan `kara_project_url` berisi URL proyek tanpa garis miring akhir.
+  Jangan simpan token atau service role di Flutter, SQL dalam repo, atau log.
+- Deploy `supabase functions deploy cleanup-receipts --project-ref <project-ref>`.
+  `verify_jwt=false` khusus fungsi ini karena handler memeriksa token Cron.
+  Jalankan [jadwal](scripts/schedule_receipt_cleanup.sql) di SQL Editor.
+- Setiap jam pada menit 00, job menghapus via Storage API foto yang jatuh tempo
+  dalam satu jam ke depan atau sudah lewat 90 × 24 jam sejak unggah, termasuk
+  yang belum diverifikasi. Jika layanan gagal, job berikutnya mengulang.
+  Cek `cron.job_run_details`, respons HTTP `net._http_response`, log fungsi,
+  dan `expense_receipts.last_error`. `removed_at` hanya diisi setelah sukses.
+  Transaksi tetap ada. Periksa sisa kuota Storage di Dashboard → Usage.
+- Uji staging: unggah foto via kasir; pastikan admin dapat membuka dan akun
+  lain tidak bisa. Pada **nota dummy** majukan jatuh tempo ke 30 menit dari
+  sekarang lalu jalankan job staging; periksa berkas hilang, transaksi utuh,
+  dan pemanggilan ulang tidak menghapus berkas lain.
+
+### Alur operasional
+
+- Kasir membuka **Pesanan → Mutasi Kas** untuk melihat saldo saat ini, total
+  masuk/keluar dan saldo akhir bulan pilihan. **Catat Belanja**
+  langsung memotong Kas Kasir. Tekan belanja sendiri untuk melihat status dan nota.
+- **Mutasi Kas** menampilkan perubahan saldo per hari bisnis. Buka tanggal
+  untuk melihat saldo awal dan akhir, jumlah pesanan selesai dan total penjualan
+  per metode, serta mutasi lain satu per satu beserta jamnya. Kasir hanya melihat
+  Kas Kasir. Di filter **Semua**, pindah kas tampil sekali tanpa mengubah total.
+- Admin membuka **Transaksi → + → Pindah Kas**. Pilih dua kantong berbeda di antara Kas Kasir, Kas Tunai,
+  dan Kas GoPay. Keenam arah langsung tercatat tanpa penerima atau persetujuan.
+  Pindah kas tidak mengirim dana eksternal. Biaya admin mengurangi kantong sumber
+  sebagai satu pengeluaran. Identitas pencatat mengikuti akun login admin.
+- Admin meninjau nota dan memverifikasi belanja dari detail pengeluaran di
+  **Transaksi**. Verifikasi tanpa perubahan nominal tidak memotong saldo lagi.
+  Kedua owner berbagi Kas Tunai, dengan penarikan pribadi direkap per akun admin.
+- **Cek Kas** di laporan kasir hanya untuk membandingkan uang fisik dengan saldo.
+  Tidak ada penutupan harian. Hari bisnis baru dimulai pukul 06.00 WIB.
+
+### Statistik dan PDF admin
+
+- Omzet = penjualan selesai setelah diskon. Laba kotor = omzet − HPP terjual.
+  Laba bersih = laba kotor + pendapatan lain − beban operasional − pajak tercatat.
+  Biaya admin termasuk beban operasional. Bahan Baku mengurangi kas, tetapi tidak
+  dibebankan lagi di luar HPP. Pembelian Aset tidak langsung dibebankan;
+  aplikasi tidak menghitung penyusutan otomatis. Modal dan penarikan pribadi
+  bukan keuntungan atau beban.
+- Pilih kategori saat input admin atau saat verifikasi pengeluaran kasir.
+  Untuk data lama, buka detail **Verifikasi belanja** atau **Pilih kategori**
+  untuk pemasukan. Kategori tidak ditebak dari deskripsi. Jika kategori belum
+  dikenali, pengeluaran sementara dibebankan dan pemasukan dikecualikan dari laba.
+  Laba ditandai estimasi sampai kategorinya lengkap atau jika ada HPP kosong/nol.
+- **Performa Mingguan** mengikuti tanggal bisnis 1–7, 8–14, dan seterusnya
+  hingga akhir periode. Arus kas masuk meliputi penjualan dan seluruh pemasukan;
+  keluar mencakup semua pengeluaran serta penarikan owner. Perpindahan internal
+  tidak mengubah arus kas usaha. Ekspor harian dan bulanan memakai PDF.
+
+Untuk pengujian lokal, gunakan `psql -X -d <database-uji-kosong> -f supabase/scripts/test_cash_fixture.sql`.
+Fixture membuat skema Auth/Storage simulasi, menguji versi lama, menerapkan
+koreksi dan menjalankan `test_cash_movements.sql`. Jangan jalankan fixture di Supabase.
+
+## Reset data testing sebelum serah terima
+
+Gunakan [reset_testing.sql](scripts/reset_testing.sql) **hanya jika seluruh data
+operasional masih simulasi**. Script tidak membedakan transaksi asli dan dummy.
+Sebelum menghapus, pastikan proyek benar, simpan backup yang dibutuhkan, dan
+tutup aplikasi di semua perangkat. Penghapusan foto terpisah dari reset database
+dan tidak dapat dibatalkan dengan rollback SQL.
+
+Di **SQL Editor** sebagai `postgres`, jalankan **seluruh file** setiap kali.
+Ubah hanya teks `PREVIEW` di **baris terakhir**, di salinan SQL Editor.
+
+1. `PREVIEW` — periksa jumlah data. Jika `foto_nota = 0`, langsung ke langkah 3.
+2. `HAPUS_FOTO_TESTING` — semua foto nota ditandai kedaluwarsa, termasuk yang
+   belum diverifikasi. Script memanggil `cleanup-receipts` melalui Vault dan
+   `pg_net` seperti Cron. Hasil pertama berisi `request_id`; penghapusan
+   berjalan setelah query selesai. Tunggu beberapa detik, jalankan lagi dalam
+   mode `PREVIEW`. Jika masih tersisa, cek `net._http_response` untuk ID itu
+   dan log fungsi. Maksimal 500 foto per panggilan; ulangi langkah ini bila
+   masih ada batch berikutnya. Cron tetap mencoba nota yang gagal.
+3. `RESET_OPERASIONAL_TESTING` — hanya setelah `foto_nota = 0`. Mengosongkan
+   pesanan, transaksi, verifikasi, metadata nota, transfer, selisih, riwayat
+   tutup kas dan konfigurasi saldo awal/minimal kas. Semua hitungan harus
+   `0` dan `initialized` harus `false`. Kembalikan mode ke `PREVIEW`.
+4. Buka ulang aplikasi. Ketiga kantong langsung aktif mulai dari nol.
+
+Akun, profil, produk, kategori, promo (termasuk `usage_count`), gambar produk,
+avatar, definisi kantong, arsip `*_legacy`, bucket, Vault dan Cron tetap ada.
+Tidak perlu migrasi ulang atau deploy ulang Edge Function.
+
 ## Foto profil — unggahan ditolak (403)
 
 Untuk aplikasi yang mengunggah `<uuid>.<versi>.jpg` atau `.png`, jalankan
@@ -20,32 +148,32 @@ Laporan admin menggunakan skema operasional kasir yang ada, tanpa migrasi
 keuangan tambahan. Batas hari bisnis adalah pukul 06.00 WIB.
 
 - **Modal awal**: bila perlu, catat melalui Transaksi → Pemasukan sekali untuk
-  masing-masing sumber uang (Tunai atau QRIS / GoPay). Catat hanya uang yang
+  masing-masing kantong. Catat hanya uang yang
   belum tercakup dalam riwayat. Tombol isi cepat hanya mengisi deskripsi.
 - **Saldo akhir** = saldo sebelumnya + penjualan selesai setelah diskon +
   pemasukan − pengeluaran − penarikan pribadi. Saldo dihitung per metode,
-  mulai dari nol, dan boleh negatif. Pembatalan tidak dihitung. Saldo akhir
+  termasuk transfer neto per metode. Pembatalan tidak dihitung. Saldo akhir
   hari atau bulan sebelumnya tetap dibawa melewati periode kosong.
 - **Laba kotor** = omzet setelah diskon − HPP produk terjual. HPP tidak
   mengurangi saldo lagi. Uang laci yang diserahkan ke owner tetap uang usaha;
-  tutup kas dan kembalian tidak mengubah saldo usaha.
+  hanya biaya transfer yang mengurangi total saldo usaha.
 - **Posisi Uang Saat Ini** di aplikasi selalu sampai hari bisnis ini. Saldo di
   laporan bulanan hanya sampai akhir periode terpilih, termasuk saat melihat bulan lama.
 - **Ekspor admin**: pilih bulan di Transaksi atau Keuangan. Di Keuangan tekan
   tombol unduh untuk bulan terpilih (sampai hari bisnis ini untuk bulan
   berjalan). Untuk laporan harian, buka Transaksi → Laporan → Ekspor PDF.
   Chrome mengunduh berkas `.pdf`; perangkat seluler membuka menu berbagi.
-- **PDF harian** memisahkan perubahan saldo usaha dari kas laci. Kas aktual,
-  selisih, kembalian, catatan, dan setoran berasal dari hasil tutup kas final.
+- **PDF harian** memisahkan perubahan saldo usaha dari kas laci. Mutasi Kas
+  Kasir mencakup saldo sebelumnya, penjualan tunai dan arus kas lainnya.
   **PDF bulanan** merangkum penjualan per minggu, produk, pengeluaran berdasarkan
-  deskripsi, saldo tercatat per metode, dan hari dengan selisih. Saldo QRIS
+  deskripsi, saldo tercatat per metode dan posisi per kantong. Saldo QRIS
   belum mencerminkan status pencairan. Pengeluaran bisa termasuk pembelian stok
   dan peralatan sehingga tidak otomatis dianggap biaya operasional.
 - Untuk memeriksa tata letak dengan data simulasi, jalankan
   `flutter test --dart-define=KARA_PDF_PREVIEW=true test/pdf_report_test.dart`.
   Contoh laporan tersedia di `build/reports/`.
 
-## Rilis operasional kasir 1.0.1+2
+## Arsip rilis operasional kasir 1.0.1+2 (sebelum 24 Desember)
 
 Untuk proyek yang sudah memakai login username, `transactions`, `orders.business_date`
 dan `daily_cash_records`. Pastikan `login-username` sudah aktif dan kedua akun

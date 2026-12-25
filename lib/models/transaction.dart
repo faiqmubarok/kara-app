@@ -50,6 +50,36 @@ enum TransactionType {
   };
 }
 
+enum CashCategory {
+  materials('Bahan Baku'),
+  rent('Sewa Tempat'),
+  electricity('Listrik'),
+  salaries('Gaji'),
+  internet('Internet'),
+  gas('Gas'),
+  operations('Operasional'),
+  fee('Biaya Admin'),
+  otherExpense('Lainnya'),
+  asset('Pembelian Aset'),
+  tax('Pajak'),
+  capital('Modal', TransactionType.income),
+  sponsorship('Sponsor', TransactionType.income),
+  partnership('Kerja Sama', TransactionType.income),
+  otherIncome('Pendapatan Lain', TransactionType.income);
+
+  const CashCategory(this.label, [this.type = TransactionType.expense]);
+  final String label;
+  final TransactionType type;
+
+  static CashCategory? parse(TransactionType type, String? raw) {
+    final name = raw?.trim().toLowerCase();
+    if (name == null) return null;
+    if (type == TransactionType.expense && name == 'stok') return materials;
+    if (type == TransactionType.income && name == 'modal awal') return capital;
+    return values.where((c) => c.type == type && c.label.toLowerCase() == name).firstOrNull;
+  }
+}
+
 enum PaymentMethodTx {
   cash,
   qris,
@@ -100,6 +130,15 @@ class AppTransaction {
   final DateTime transactionDate;
   final DateTime businessDate;
   final String? createdBy;
+  final String? actor, accountCode, reviewStatus, category, feeFor;
+  CashCategory? get classification =>
+      feeFor != null ? CashCategory.fee : CashCategory.parse(type, category);
+  String get creator => actor ?? createdBy ?? 'Tidak tercatat';
+  String get reviewLabel => switch (reviewStatus) {
+    'verified' => 'Terverifikasi',
+    'needs_correction' => 'Perlu koreksi',
+    _ => 'Belum diverifikasi',
+  };
 
   /// null = tidak di-soft-delete, non-null = dibatalkan
   final DateTime? deletedAt;
@@ -117,6 +156,11 @@ class AppTransaction {
     required this.transactionDate,
     required this.businessDate,
     this.createdBy,
+    this.actor,
+    this.accountCode,
+    this.reviewStatus,
+    this.category,
+    this.feeFor,
     this.deletedAt,
     this.cancelledReason,
     required this.createdAt,
@@ -138,6 +182,11 @@ class AppTransaction {
     transactionDate: DateTime.parse(j['transaction_date'] as String),
     businessDate: DateTime.parse(j['business_date'] as String),
     createdBy: j['created_by'] as String?,
+    actor: j['actor'],
+    accountCode: j['account_code'],
+    reviewStatus: j['review_status'],
+    category: j['category'],
+    feeFor: j['fee_for'],
     deletedAt: j['deleted_at'] != null ? DateTime.parse(j['deleted_at'] as String) : null,
     cancelledReason: j['cancelled_reason'] as String?,
     createdAt: DateTime.parse(j['created_at'] as String),
@@ -162,6 +211,11 @@ class AppTransaction {
     transactionDate: transactionDate,
     businessDate: businessDate,
     createdBy: createdBy,
+    actor: actor,
+    accountCode: accountCode,
+    reviewStatus: reviewStatus,
+    category: category,
+    feeFor: feeFor,
     deletedAt: deletedAt ?? this.deletedAt,
     cancelledReason: cancelledReason ?? this.cancelledReason,
     createdAt: createdAt,

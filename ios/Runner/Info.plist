@@ -27,7 +27,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Izin akses galeri untuk memilih foto produk.</string>
+	<string>Izin akses galeri untuk memilih foto produk, profil, atau nota.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Izin kamera untuk memotret nota atau produk.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

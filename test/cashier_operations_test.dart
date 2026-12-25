@@ -19,9 +19,9 @@ import 'package:kara_app/screens/products/products_screen.dart';
 import 'package:kara_app/screens/promos/promo_form_screen.dart';
 import 'package:kara_app/screens/promos/promos_screen.dart';
 import 'package:kara_app/screens/transactions/transactions_screen.dart';
+import 'package:kara_app/screens/transactions/widgets/cash_category_field.dart';
 import 'package:kara_app/screens/transactions/widgets/period_bar.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_input_sheet.dart';
-import 'package:kara_app/screens/transactions/widgets/tutup_kas_sheet.dart';
 import 'package:kara_app/widgets/app_button.dart';
 import 'package:kara_app/widgets/app_sheet_frame.dart';
 import 'package:kara_app/widgets/app_skeleton.dart';
@@ -41,7 +41,7 @@ void main() {
   final date = day.toIso8601String().split('T').first;
   final requests = <http.Request>[];
   final pending = <String, Completer<void>>{};
-  var closed = false;
+  var available = 0;
   var status = 'processing';
   final badgeTime = DateTime.utc(2026, 12, 19, 5);
 
@@ -76,6 +76,7 @@ void main() {
             ]);
           case 'get_product_badges':
             return json({'as_of': badgeTime.toIso8601String(), 'best_seller_id': 'Matcha'});
+          case 'pos_products':
           case 'products':
             if (request.method == 'PATCH') {
               return json({'id': 'kopi', ...jsonDecode(request.body) as Map<String, dynamic>});
@@ -99,6 +100,76 @@ void main() {
                   'created_at': badgeTime.subtract(Duration(days: days)).toIso8601String(),
                 },
             ]);
+          case 'cash_transfers':
+          case 'cash_reviews':
+          case 'expense_receipts':
+            return json([]);
+          case 'monthly_cash_movements':
+            final current = jsonDecode(request.body)['p_month'] == '${date.substring(0, 7)}-01';
+            return json({
+              'balances': {
+                'cashier_cash': 850000,
+                if (ownerHistory) ...{'business_cash': 50000, 'gopay': 0},
+              },
+              'opening': {
+                'cashier_cash': current ? 100000 : 0,
+                if (ownerHistory) ...{'business_cash': 0, 'gopay': 0},
+              },
+              'history': [
+                if (current) ...[
+                  {
+                    'description': ownerHistory ? 'Pindah Kas' : 'Ke Kas Tunai',
+                    'account': 'cashier_cash',
+                    if (ownerHistory) 'destination': 'business_cash',
+                    'business_date': date,
+                    'amount': -50000,
+                    'created_at': '${date}T06:30:00Z',
+                  },
+                  {
+                    'description': 'Penjualan #123',
+                    'account': 'cashier_cash',
+                    'business_date': date,
+                    'amount': 500000,
+                    'created_at': '${date}T04:15:00Z',
+                  },
+                  {
+                    'description': 'Penjualan #122',
+                    'account': 'cashier_cash',
+                    'business_date': date,
+                    'amount': 300000,
+                    'created_at': '${date}T03:00:00Z',
+                  },
+                ] else
+                  {
+                    'description': 'Pemasukan',
+                    'account': 'cashier_cash',
+                    'business_date': previousDate,
+                    'amount': 100000,
+                    'created_at': '${previousDate}T01:00:00Z',
+                  },
+              ],
+            });
+          case 'cash_balances':
+            return json({
+              'cashier_cash': available,
+              'business_cash': -45000,
+              'gopay': 0,
+              'bank': 0,
+            });
+          case 'post_cash_transaction':
+            final body = jsonDecode(request.body);
+            return json({
+              'id': body['p_id'],
+              'created_at': date,
+              'updated_at': date,
+              'description': body['p_description'],
+              'amount': body['p_amount'],
+              'transaction_type': body['p_type'],
+              'account_code': body['p_account'],
+              'business_date': date,
+              'transaction_date': date,
+              'payment_method': body['p_account'] == 'gopay' ? 'qris' : 'cash',
+            });
           case 'transactions':
             if (!ownerHistory) throw StateError('Kasir tidak perlu membaca transaksi owner');
             if (request.method == 'POST') {
@@ -128,9 +199,10 @@ void main() {
                   'updated_at': previousDate,
                 },
             ]);
-          case 'orders':
+          case 'finish_pos_order':
+          case 'pos_orders':
             if (ownerHistory) return json([]);
-            if (request.method == 'PATCH') status = jsonDecode(request.body)['status'];
+            if (request.method == 'POST') status = jsonDecode(request.body)['p_status'];
             final order = {
               'id': 'abc',
               'order_number': '#20261217-0001',
@@ -145,7 +217,7 @@ void main() {
                   .subtract(const Duration(minutes: 1))
                   .toIso8601String(),
             };
-            if (request.method == 'PATCH') return json(order);
+            if (request.method == 'POST') return json(order);
             final filter = request.url.queryParameters['status'];
             return json([if (filter == null || filter == 'eq.$status') order]);
           case 'get_cashier_daily_summary':
@@ -153,8 +225,6 @@ void main() {
               return json({
                 'business_date': previousDate,
                 'is_today': false,
-                'is_finalized': false,
-                'previous_unclosed': false,
                 'completed_count': 0,
                 'processing_count': 0,
                 'cancelled_count': 0,
@@ -168,8 +238,6 @@ void main() {
             return json({
               'business_date': date,
               'is_today': true,
-              'is_finalized': closed,
-              'previous_unclosed': false,
               'completed_count': 4,
               'processing_count': 0,
               'cancelled_count': 1,
@@ -181,9 +249,8 @@ void main() {
                 {'name': 'Kopi', 'qty': 8},
               ],
             });
-          case 'daily_cash_records':
-            return json([]);
-          case 'finalize_daily_cash':
+          case 'review_cash_transaction':
+          case 'transfer_cash':
             return http.Response('', 204, request: request);
           default:
             throw StateError('Permintaan tak terduga: ${request.url.path}');
@@ -196,7 +263,7 @@ void main() {
     requests.clear();
     pending.clear();
     ownerHistory = false;
-    closed = false;
+    available = 0;
     status = 'processing';
   });
 
@@ -219,6 +286,7 @@ void main() {
   Future<void> tap(WidgetTester tester, String text) async {
     final label = find.text(text).last;
     await tester.ensureVisible(label);
+    await tester.pumpAndSettle();
     await tester.tap(label);
     await tester.pumpAndSettle();
   }
@@ -246,10 +314,10 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, 'Batalkan');
     await tap(tester, 'Kembali');
-    expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
+    expect(requests.where((r) => r.url.path.endsWith('finish_pos_order')), isEmpty);
     await tap(tester, 'Selesai');
     await tap(tester, 'Ya, Selesai');
-    expect(requests.where((r) => r.method == 'PATCH'), hasLength(1));
+    expect(requests.where((r) => r.url.path.endsWith('finish_pos_order')), hasLength(1));
     expect(find.text('Batalkan'), findsNothing);
     await tap(tester, 'Diproses');
     expect(find.text('Tidak ada pesanan diproses'), findsOneWidget);
@@ -279,9 +347,7 @@ void main() {
     expect(find.byTooltip('Ekspor Excel'), findsNothing);
   });
 
-  testWidgets('Cek kas sementara, nominal kosong, kurang, pas, lebih dan tutup di perangkat lain', (
-    tester,
-  ) async {
+  testWidgets('Cek kas sementara, nominal kosong, kurang, pas dan lebih', (tester) async {
     await screen(tester, const OrdersScreen());
     await tap(tester, 'Laporan');
     expect(find.text('Rp 1.000.000'), findsOneWidget);
@@ -297,12 +363,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(result), findsOneWidget);
     }
-    closed = true;
     await tap(tester, 'Tutup');
-    expect(find.text('Cek Kas'), findsNothing);
+    expect(find.text('Cek Kas'), findsOneWidget);
     expect(
       requests.map((r) => r.url.pathSegments.last),
-      everyElement(isIn(['orders', 'get_cashier_daily_summary'])),
+      everyElement(isIn(['pos_orders', 'get_cashier_daily_summary'])),
     );
   });
 
@@ -356,12 +421,14 @@ void main() {
     expect(find.byTooltip('Ekspor Excel'), findsNothing);
     expect(find.text('Statistik Periode'), findsOneWidget);
     expect(find.text('Detail Pesanan'), findsNothing);
+    expect(find.text('Beban Operasional'), findsOneWidget);
+    expect(find.text('Laba Bersih'), findsOneWidget);
     await scrollTo(tester, 'Pengeluaran Terbesar');
     expect(find.text('Pengeluaran Terbesar'), findsOneWidget);
     expect(find.text('Belanja susu'), findsOneWidget);
     await scrollTo(tester, 'Posisi Uang Saat Ini');
     expect(find.text('Posisi Uang Saat Ini'), findsOneWidget);
-    expect(requests.last.url.queryParametersAll['business_date'], ['lte.$date']);
+    expect(jsonDecode(requests.last.body)['p_date'], date);
     await tap(tester, monthLabel(lastMonth.year, lastMonth.month));
     await tap(tester, 'Kembali ke bulan ini');
     await scrollTo(tester, 'Belum ada pengeluaran');
@@ -371,6 +438,28 @@ void main() {
     expect(find.text('-Rp 45.000'), findsWidgets);
     await tap(tester, 'Transaksi');
     expect(find.text('Belum ada transaksi bulan ini'), findsOneWidget);
+  });
+
+  testWidgets('Minggu tanpa penjualan tetap menampilkan arus kas di layar kecil dan lanskap', (
+    tester,
+  ) async {
+    ownerHistory = true;
+    await screen(tester, const TransactionsScreen(), scale: 1.2);
+    tester.view.physicalSize = const Size(375, 667);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Lihat ${monthLabel(lastMonth.year, lastMonth.month)}');
+    await tap(tester, 'Keuangan');
+    await scrollTo(tester, 'Performa Mingguan');
+    await tap(tester, 'Arus Kas');
+    final weeks = (lastMonth.day / 7).ceil();
+    expect(find.text('Arus kas bersih'), findsOneWidget);
+    expect(find.text('Masuk'), findsNWidgets(weeks));
+    expect(find.text('Keluar'), findsNWidgets(weeks));
+    expect(find.text('-Rp 45.000'), findsWidgets);
+    tester.view.physicalSize = const Size(667, 375);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Penjualan');
+    expect(find.text('Arus kas bersih'), findsNothing);
   });
 
   testWidgets('Laporan harian ringkas, riwayat saldo hanya diperlukan saat ekspor', (tester) async {
@@ -385,10 +474,10 @@ void main() {
     expect(find.text('Penjualan per Metode Pembayaran'), findsOneWidget);
     await scrollTo(tester, 'Saldo QRIS Harian');
     expect(find.text('Saldo QRIS Harian'), findsOneWidget);
-    await scrollTo(tester, 'Tutup Kas');
+    await scrollTo(tester, 'Ekspor PDF');
     expect(find.text('Ekspor PDF'), findsOneWidget);
-    expect(find.byTooltip('Ekspor Excel'), findsNothing);
-    expect(find.text('Tutup Kas'), findsOneWidget);
+    expect(find.text('Ekspor Excel'), findsNothing);
+    expect(find.text('Tutup Kas'), findsNothing);
     expect(find.text('Rekapitulasi Saldo'), findsNothing);
     expect(find.text('Belanja susu'), findsNothing);
     expect(requests.where((r) => r.url.queryParameters.containsKey('deleted_at')), isEmpty);
@@ -424,76 +513,200 @@ void main() {
     expect(find.text('Penarikan Owner'), findsOneWidget);
   });
 
-  testWidgets('Isi cepat bisa diedit dan disimpan ke skema transaksi lama', (tester) async {
+  testWidgets('Isi cepat dan kantong dikirim ke RPC tanpa identitas dari klien', (tester) async {
     ownerHistory = true;
     await screen(tester, const TransactionsScreen(), scale: 1);
     for (final (label, shortcut, type) in [
-      ('Pemasukan', 'Modal Awal', 'income'),
+      ('Pemasukan', 'Modal', 'income'),
       ('Pengeluaran', 'Bahan Baku', 'expense'),
     ]) {
       await tester.tap(find.byTooltip('Tambah transaksi'));
       await tester.pumpAndSettle();
       await tap(tester, label);
-      expect(find.text('Kategori'), findsNothing);
       await tester.enterText(find.byType(TextField).first, '25000');
-      final shortcuts = find.descendant(
-        of: find.byType(TransactionInputSheet),
-        matching: find.byType(ListView),
-      );
-      await tester.ensureVisible(shortcuts);
-      await tester.dragUntilVisible(find.text(shortcut), shortcuts, const Offset(-140, 0));
+      final category = find.byType(CashCategoryField);
+      await tester.ensureVisible(category);
+      await tester.pumpAndSettle();
+      await tester.tap(category);
       await tester.pumpAndSettle();
       await tap(tester, shortcut);
       final description = find.byType(TextField).last;
       expect(tester.widget<TextField>(description).controller!.text, shortcut);
       await tester.enterText(description, '$shortcut toko');
-      await tap(tester, 'QRIS / GoPay');
+      await tap(tester, 'Kas GoPay');
       await tap(tester, 'Simpan');
-      final post = requests.lastWhere((r) => r.method == 'POST');
+      final post = requests.lastWhere((r) => r.url.path.endsWith('post_cash_transaction'));
       final body = jsonDecode(post.body);
-      expect(body['description'], '$shortcut toko');
-      expect(body['transaction_type'], type);
-      expect(body['amount'], 25000);
-      expect(body['payment_method'], 'qris');
-      expect(body.containsKey('category'), isFalse);
+      expect(body['p_description'], '$shortcut toko');
+      expect(body['p_category'], shortcut);
+      expect(body['p_type'], type);
+      expect(body['p_amount'], 25000);
+      expect(body['p_account'], 'gopay');
+      expect(body.containsKey('created_by'), isFalse);
     }
     expect(requests.where((r) => r.url.queryParameters['select'] == 'description'), isEmpty);
   });
 
-  testWidgets('Owner mengubah float, verifikasi setoran bersih dan parameter finalisasi', (
+  testWidgets('Admin melengkapi kategori belanja lama tanpa membuat pengeluaran kedua', (
     tester,
   ) async {
-    var finalized = false;
-    await screen(
-      tester,
-      Scaffold(
-        body: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => AppSheetFrame.show<void>(
-              context,
-              (_) => TutupKasSheet(businessDate: day, onFinalized: () => finalized = true),
-            ),
-            child: const Text('Buka'),
-          ),
-        ),
-      ),
-    );
-    await tap(tester, 'Buka');
-    expect(find.text('100.000'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).at(0), '830000');
-    await tester.enterText(find.byType(TextField).at(1), '150000');
+    ownerHistory = true;
+    await screen(tester, const TransactionsScreen(), scale: 1);
+    await tap(tester, 'Lihat ${monthLabel(lastMonth.year, lastMonth.month)}');
+    await tap(tester, formatBusinessDate(lastMonth));
+    await tap(tester, 'Belanja susu');
+    await tap(tester, 'Verifikasi belanja');
+    expect(find.textContaining('tidak memotong saldo lagi'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    final category = find.byType(CashCategoryField);
+    await tester.ensureVisible(category);
     await tester.pumpAndSettle();
-    await tap(tester, 'Finalisasi Tutup Kas');
-    expect(find.text('Rp 680.000'), findsWidgets);
-    await tap(tester, 'Ya, Finalisasi');
-    expect(finalized, isTrue);
-    expect(jsonDecode(requests.last.body), {
-      'p_date': date,
-      'p_actual': 830000,
-      'p_float': 150000,
-      'p_expected': 850000,
-      'p_notes': '',
-    });
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Bahan Baku');
+    await tap(tester, 'Verifikasi');
+    final review = requests.singleWhere((r) => r.url.path.endsWith('review_cash_transaction'));
+    final body = jsonDecode(review.body);
+    expect(body['p_category'], 'Bahan Baku');
+    expect(body['p_amount'], 45000);
+    expect(body['p_action'], 'verified');
+    expect(requests.where((r) => r.url.path.endsWith('post_cash_transaction')), isEmpty);
+  });
+
+  testWidgets('Pengeditan nominal meminta alasan hanya bila nominal berubah', (tester) async {
+    ownerHistory = true;
+    await screen(tester, const TransactionsScreen(), scale: 1);
+    await tap(tester, 'Lihat ${monthLabel(lastMonth.year, lastMonth.month)}');
+    await tap(tester, formatBusinessDate(lastMonth));
+    await tap(tester, 'Belanja susu');
+    await tap(tester, 'Verifikasi belanja');
+    await tap(tester, 'Edit nominal atau keterangan');
+    expect(find.text('Alasan perubahan *'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, '47000');
+    await tester.pumpAndSettle();
+    expect(find.text('Alasan perubahan *'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '45000');
+    await tester.pumpAndSettle();
+    expect(find.text('Alasan perubahan *'), findsNothing);
+    await tap(tester, 'Masih perlu diperiksa');
+    expect(find.text('Alasan koreksi *'), findsOneWidget);
+    expect(requests.where((r) => r.url.path.endsWith('review_cash_transaction')), isEmpty);
+  });
+
+  testWidgets('Kasir mencatat belanja tanpa akses ke saldo owner', (tester) async {
+    await screen(tester, const OrdersScreen(), scale: 1);
+    await tap(tester, 'Mutasi Kas');
+    expect(find.text('Kas Tunai'), findsNothing);
+    await tap(tester, 'Catat Belanja');
+    expect(find.text('Kas GoPay'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, '80000');
+    await tester.enterText(find.byType(TextField).last, 'Susu');
+    await tap(tester, 'Simpan');
+    final post = requests.singleWhere((r) => r.url.path.endsWith('post_cash_transaction'));
+    expect(jsonDecode(post.body)['p_account'], 'cashier_cash');
+    expect(jsonDecode(post.body)['p_type'], 'expense');
+    expect(jsonDecode(post.body)['p_category'], isNull);
+  });
+
+  testWidgets('Kasir melihat jam dan mutasi bulanan, saldo saat ini tetap saat ganti bulan', (
+    tester,
+  ) async {
+    await screen(tester, const OrdersScreen());
+    await tap(tester, 'Mutasi Kas');
+    expect(jsonDecode(requests.last.body), {'p_month': '${date.substring(0, 7)}-01'});
+    expect(find.text('Semua'), findsNothing);
+    expect(find.text('Pindah Kas'), findsNothing);
+    expect(find.text('Rp 850.000'), findsWidgets);
+    expect(find.text('+Rp 800.000'), findsWidgets);
+    expect(find.text('-Rp 50.000'), findsWidgets);
+    await scrollTo(tester, 'Penjualan Tunai');
+    expect(find.text('2 pesanan'), findsOneWidget);
+    expect(find.textContaining('Penjualan #'), findsNothing);
+    expect(find.text('Penjualan QRIS'), findsNothing);
+    expect(find.text('Saldo awal hari'), findsOneWidget);
+    expect(find.text('Saldo akhir hari'), findsOneWidget);
+    expect(find.text('Ke Kas Tunai'), findsOneWidget);
+    expect(find.textContaining('13:30 WIB'), findsOneWidget);
+    expect(find.text(formatBusinessDate(day)), findsOneWidget);
+    await tap(tester, formatBusinessDate(day));
+    expect(find.text('Perubahan saldo'), findsOneWidget);
+    expect(find.text('+Rp 750.000'), findsOneWidget);
+    expect(find.text('Penjualan Tunai'), findsNothing);
+    await tap(tester, formatBusinessDate(day));
+    await scrollTo(tester, 'Penjualan Tunai');
+    await tap(tester, monthLabel(day.year, day.month));
+    if (day.month == 1) {
+      await tester.tap(find.byTooltip('Tahun sebelumnya'));
+      await tester.pumpAndSettle();
+    }
+    await tap(tester, monthLabel(lastMonth.year, lastMonth.month).substring(0, 3));
+    expect(find.text('Rp 850.000'), findsOneWidget);
+    expect(find.text('Rp 100.000'), findsOneWidget);
+    expect(find.text('Penjualan Tunai'), findsNothing);
+  });
+
+  testWidgets('Admin pindah kas langsung dari menu tambah tanpa akun penerima', (tester) async {
+    ownerHistory = true;
+    available = 850000;
+    await screen(tester, const TransactionsScreen(), scale: 1);
+    expect(find.text('Kas'), findsNothing);
+    await tester.tap(find.byTooltip('Tambah transaksi'));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Pindah Kas');
+    expect(find.text('Penerima'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, '900000');
+    await tap(tester, 'Simpan');
+    expect(find.text('Periksa nominal dan saldo tersedia.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '400000');
+    await tester.pumpAndSettle();
+    expect(find.text('Rp 450.000'), findsOneWidget);
+    await tap(tester, 'Simpan');
+    final post = requests.singleWhere((r) => r.url.path.endsWith('transfer_cash'));
+    final body = jsonDecode(post.body);
+    expect(body.containsKey('p_recipient'), isFalse);
+    expect(body['p_source'], 'cashier_cash');
+    expect(body['p_destination'], 'business_cash');
+    expect(body['p_amount'], 400000);
+  });
+
+  testWidgets('Admin mulai dari semua kas lalu filter lokal, transfer netral di gabungan', (
+    tester,
+  ) async {
+    ownerHistory = true;
+    await screen(tester, const TransactionsScreen());
+    await tap(tester, 'Keuangan');
+    await scrollTo(tester, 'Lihat Mutasi Kas');
+    expect(find.text('Pindah Kas'), findsNothing);
+    await tap(tester, 'Lihat Mutasi Kas');
+    expect(find.text('Mutasi Kas'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.byType(RefreshIndicator), findsNothing);
+    final filters = [
+      'Semua',
+      'Kasir',
+      'Tunai',
+      'GoPay',
+    ].map((label) => tester.getCenter(find.text(label))).toList();
+    expect(filters.map((p) => p.dy).toSet(), hasLength(1));
+    for (var i = 1; i < filters.length; i++) {
+      expect(filters[i].dx - filters[i - 1].dx, closeTo(72, 0.1));
+    }
+    expect(find.text('Catat Belanja'), findsNothing);
+    expect(find.text('Rp 900.000'), findsWidgets);
+    expect(find.text('-Rp 50.000'), findsNothing);
+    await scrollTo(tester, 'Pindah Kas');
+    expect(find.text('Pindah Kas'), findsOneWidget);
+    expect(find.text('Arus kas bersih'), findsOneWidget);
+    expect(find.text('Penjualan Tunai'), findsOneWidget);
+    expect(find.text('2 pesanan'), findsOneWidget);
+    expect(find.textContaining('Kas Kasir → Kas Tunai'), findsOneWidget);
+    await tap(tester, 'Tunai');
+    expect(find.text('+Rp 50.000'), findsWidgets);
+    expect(find.text('Penjualan Tunai'), findsNothing);
+    await tap(tester, 'GoPay');
+    await scrollTo(tester, 'Belum ada mutasi pada bulan ini.');
+    expect(find.text('Belum ada mutasi pada bulan ini.'), findsOneWidget);
+    expect(requests.where((r) => r.url.path.endsWith('monthly_cash_movements')), hasLength(1));
   });
 
   testWidgets('Harga jual dan HPP tampil dengan titik dan tersimpan sebagai angka', (tester) async {
@@ -588,7 +801,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(375, 667);
     addTearDown(tester.view.reset);
-    final products = pending['products'] = Completer<void>();
+    final products = pending['pos_products'] = Completer<void>();
     final categories = pending['categories'] = Completer<void>();
     await tester.pumpWidget(
       SessionScope(
@@ -614,7 +827,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Coffee'), findsOneWidget);
 
-    final refresh = pending['products'] = Completer<void>();
+    final refresh = pending['pos_products'] = Completer<void>();
     final done = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
     await tester.pump();
     expect(find.byType(AppSkeleton), findsNothing);

@@ -81,9 +81,9 @@ class OrderItem {
     addonSummary: j['addon_summary'] as String?,
     quantity: (j['quantity'] as num).toInt(),
     unitPrice: (j['unit_price'] as num).toDouble(),
-    unitCost: (j['unit_cost'] as num).toDouble(),
+    unitCost: (j['unit_cost'] as num?)?.toDouble() ?? 0,
     subtotal: (j['subtotal'] as num).toDouble(),
-    costTotal: (j['cost_total'] as num).toDouble(),
+    costTotal: (j['cost_total'] as num?)?.toDouble() ?? 0,
   );
 
   Map<String, dynamic> toJson() => {

@@ -6,10 +6,6 @@ import '../models/promo.dart';
 import 'business_query.dart';
 import 'product_badge_service.dart';
 
-class BusinessDayClosed implements Exception {
-  const BusinessDayClosed();
-}
-
 /// Supabase SQL (jalankan sekali):
 ///
 /// create table orders (
@@ -80,29 +76,16 @@ class OrderService {
     double? changeAmount,
     String? notes,
   }) async {
-    final user = _sb.auth.currentUser;
     final orderNumber = _generateOrderNumber();
 
     // Build order items snapshot
     final items = cartItems.map((ci) {
       // Harga jual saat ini
       double unitPrice = ci.product.price;
-      double unitCost = ci.product.costPrice;
 
       // Tambah extra dari variant yang dipilih
       for (final v in ci.selectedVariants.values) {
         unitPrice += v.extraPrice;
-        unitCost += v.extraCost;
-      }
-
-      // Subtotal base (belum termasuk addon)
-      double itemSubtotal = unitPrice * ci.quantity;
-      double itemCostTotal = unitCost * ci.quantity;
-
-      // Tambah addon
-      for (final a in ci.selectedAddOns) {
-        itemSubtotal += a.addOn.price * a.quantity;
-        itemCostTotal += a.addOn.costPrice * a.quantity;
       }
 
       // Addon summary
@@ -112,27 +95,27 @@ class OrderService {
                 .join(', ')
           : null;
 
-      return OrderItem(
-        productId: ci.product.id,
-        productName: ci.product.name,
-        variantSummary: ci.variantSummary.isNotEmpty ? ci.variantSummary : null,
-        addonSummary: addonSummary,
-        quantity: ci.quantity,
-        unitPrice: unitPrice,
-        unitCost: unitCost,
-        subtotal: itemSubtotal,
-        costTotal: itemCostTotal,
-      );
+      return {
+        'product_id': ci.product.id,
+        'product_name': ci.product.name,
+        'variant_summary': ci.variantSummary.isNotEmpty ? ci.variantSummary : null,
+        'addon_summary': addonSummary,
+        'quantity': ci.quantity,
+        'unit_price': unitPrice,
+        'subtotal': ci.subtotal,
+        'variant_ids': ci.selectedVariants.map((key, v) => MapEntry(key, v.id)),
+        'addons': [
+          for (final a in ci.selectedAddOns) {'id': a.addOn.id, 'quantity': a.quantity},
+        ],
+      };
     }).toList();
 
     final payload = {
       'order_number': orderNumber,
-      'cashier_id': user?.id,
-      'cashier_name': user?.userMetadata?['display_name'] ?? user?.email?.split('@').first,
       'customer_name': customerName,
       'table_number': tableNumber,
       'status': 'processing',
-      'items': items.map((i) => i.toJson()).toList(),
+      'items': items,
       'subtotal': subtotal,
       'discount_amount': discountAmount,
       'promo_id': promo?.id,
@@ -145,20 +128,18 @@ class OrderService {
       // Tanggal bisnis ditentukan server pada saat insert (06.00 WIB).
     };
 
-    try {
-      final data = await _sb.from('orders').insert(payload).select().single();
-      return Order.fromJson(data);
-    } on PostgrestException catch (error) {
-      if (error.message == 'business_day_closed') throw const BusinessDayClosed();
-      rethrow;
-    }
+    final data = await _sb.rpc<Map<String, dynamic>>(
+      'create_pos_order',
+      params: {'p_order': payload},
+    );
+    return Order.fromJson(data);
   }
 
   // ── Fetch orders ──────────────────────────────────────────────────────────
 
   static Future<List<Order>> fetchByDateRange(DateTime from, DateTime to, {OrderStatus? status}) =>
       fetchBusinessRows(
-        table: 'orders',
+        table: 'pos_orders',
         from: from,
         to: to,
         filters: {if (status != null) 'status': status.name},
@@ -172,32 +153,24 @@ class OrderService {
       fetchByDateRange(businessDate, businessDate, status: status);
 
   static Future<DateTime?> pendingBefore(DateTime date) =>
-      previousActivity('orders', date, status: OrderStatus.processing.name);
+      previousActivity('pos_orders', date, status: OrderStatus.processing.name);
 
   // ── Update status ─────────────────────────────────────────────────────────
 
   static Future<Order> complete(String id) async {
-    final now = DateTime.now().toUtc().toIso8601String();
-    final data = await _sb
-        .from('orders')
-        .update({'status': 'completed', 'completed_at': now})
-        .eq('id', id)
-        .eq('status', 'processing')
-        .select()
-        .single();
+    final data = await _sb.rpc<Map<String, dynamic>>(
+      'finish_pos_order',
+      params: {'p_id': id, 'p_status': 'completed'},
+    );
     ProductBadgeService.invalidate();
     return Order.fromJson(data);
   }
 
   static Future<Order> cancel(String id) async {
-    final now = DateTime.now().toUtc().toIso8601String();
-    final data = await _sb
-        .from('orders')
-        .update({'status': 'cancelled', 'cancelled_at': now})
-        .eq('id', id)
-        .eq('status', 'processing')
-        .select()
-        .single();
+    final data = await _sb.rpc<Map<String, dynamic>>(
+      'finish_pos_order',
+      params: {'p_id': id, 'p_status': 'cancelled'},
+    );
     return Order.fromJson(data);
   }
 

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kara_app/helpers/thousand_separator_formatter.dart';
 import 'package:kara_app/models/timeline_entry.dart';
 import 'package:kara_app/models/transaction.dart';
+import 'package:kara_app/models/cash.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_detail_modal.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_entry_tile.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_fab.dart';
@@ -59,13 +60,13 @@ void main() {
     expect(ThousandSeparatorFormatter.format('-125000'), '-125.000');
   });
 
-  testWidgets('Metode transaksi baru hanya Tunai dan QRIS / GoPay', (tester) async {
-    var method = PaymentMethodTx.cash;
+  testWidgets('Admin bisa membedakan dua kantong tunai dan GoPay', (tester) async {
+    var method = CashAccount.business;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: StatefulBuilder(
-            builder: (context, setState) => TransactionMethodPicker(
+            builder: (context, setState) => TransactionAccountPicker(
               selected: method,
               onChanged: (value) => setState(() => method = value),
             ),
@@ -74,12 +75,14 @@ void main() {
       ),
     );
     expect(find.text('Bank'), findsNothing);
-    await tester.tap(find.text('QRIS / GoPay'));
+    await tester.tap(find.text('Kas GoPay'));
     await tester.pumpAndSettle();
-    expect(method, PaymentMethodTx.qris);
-    await tester.tap(find.text('Tunai'));
+    expect(method, CashAccount.gopay);
+    await tester.tap(find.text('Kas Kasir'));
     await tester.pumpAndSettle();
-    expect(method, PaymentMethodTx.cash);
+    expect(method, CashAccount.cashier);
+    await tester.tap(find.text('Kas Tunai'));
+    expect(method, CashAccount.business);
   });
 
   testWidgets('Riwayat Bank tetap terbaca dan kembali dari dialog tidak membatalkan transaksi', (

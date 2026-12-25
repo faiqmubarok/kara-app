@@ -2,6 +2,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../helpers/thousand_separator_formatter.dart';
+import '../../helpers/date_helper.dart';
 import '../../models/order.dart';
 import '../finance_service.dart';
 
@@ -209,6 +210,13 @@ pw.Widget reportTable(
   );
 }
 
+pw.Widget profitMetrics(PeriodStats stats) => metrics([
+  ('Omzet', money(stats.revenue)),
+  ('Laba kotor', money(stats.grossProfit)),
+  ('Beban operasional', money(stats.profit.operating)),
+  (stats.profit.estimated ? 'Laba bersih (estimasi)' : 'Laba bersih', money(stats.netProfit)),
+]);
+
 pw.Widget profitTable(PeriodStats stats, {bool monthly = false}) => reportTable(
   ['Keterangan', 'Nilai'],
   [
@@ -221,9 +229,20 @@ pw.Widget profitTable(PeriodStats stats, {bool monthly = false}) => reportTable(
     ['Diskon dan promo', money(-stats.discount)],
     ['Omzet setelah diskon', money(stats.revenue)],
     ['HPP produk terjual', money(-stats.totalCost)],
-    ['Margin laba kotor', stats.revenue > 0 ? percent(stats.grossMargin) : '—'],
+    [
+      'Laba kotor${stats.revenue > 0 ? ' · ${percent(stats.grossMargin)}' : ''}',
+      money(stats.grossProfit),
+    ],
+    ['Pendapatan lain di luar modal', money(stats.profit.otherIncome)],
+    ['Beban operasional', money(-stats.profit.operating)],
+    if (stats.profit.tax > 0) ['Pajak', money(-stats.profit.tax)],
+    if (stats.profit.pendingExpense > 0)
+      ['Pengeluaran belum berkategori', money(-stats.profit.pendingExpense)],
   ],
-  total: ['Laba kotor', money(stats.grossProfit)],
+  total: [
+    stats.profit.estimated ? 'Laba bersih (estimasi)' : 'Laba bersih',
+    money(stats.netProfit),
+  ],
 );
 
 pw.Widget paymentsTable(PeriodStats stats, {bool monthly = false}) => reportTable(
@@ -292,6 +311,7 @@ pw.Widget balanceTable(FinancialReport report, {bool monthly = false}) {
       line('Pemasukan lain', (f) => f.income),
       line('Pengeluaran', (f) => -f.expenses),
       line('Penarikan owner', (f) => -f.withdrawals),
+      if (report.stats.transfers.isNotEmpty) line('Transfer neto', (f) => f.netTransfer),
       if (monthly) line('Perubahan saldo', (f) => f.change),
     ],
     widths: [30, for (final _ in flows) 70 / flows.length],
@@ -300,3 +320,49 @@ pw.Widget balanceTable(FinancialReport report, {bool monthly = false}) {
         : line('Perubahan saldo', (f) => f.change),
   );
 }
+
+List<pw.Widget> cashDetails(FinancialReport report) => [
+  if (report.pockets.isNotEmpty)
+    ...section(
+      'Posisi akhir per kantong',
+      reportTable(
+        ['Kantong', 'Saldo'],
+        [
+          for (final e in report.pockets.entries) [e.key.label, money(e.value)],
+        ],
+        widths: [65, 35],
+      ),
+    ),
+  if (report.stats.withdrawalsByOwner.isNotEmpty)
+    ...section(
+      'Penarikan per owner',
+      reportTable(
+        ['Owner', 'Nominal'],
+        [
+          for (final e in report.stats.withdrawalsByOwner.entries) [e.key, money(e.value)],
+        ],
+        widths: [65, 35],
+      ),
+      split: true,
+    ),
+  if (report.stats.transfers.isNotEmpty)
+    ...section(
+      'Pindah Kas',
+      reportTable(
+        ['Tanggal', 'Keterangan', 'Oleh', 'Biaya admin', 'Nominal'],
+        [
+          for (final t in report.stats.transfers)
+            [
+              formatBusinessDateShort(t.businessDate),
+              t.label.replaceAll('→', 'ke'),
+              t.actor,
+              money(t.fee),
+              money(t.amount),
+            ],
+        ],
+        widths: [16, 27, 18, 19, 20],
+        numericFrom: 4,
+      ),
+      split: true,
+    ),
+];

@@ -142,6 +142,31 @@ class ReportInfoRow extends StatelessWidget {
   }
 }
 
+class ProfitNotice extends StatelessWidget {
+  final String note;
+  const ProfitNotice(this.note, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(top: 12),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: AppColors.warningSoft,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.info_outline, size: 18, color: AppColors.warningText),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(note, style: const TextStyle(fontSize: 13, color: AppColors.warningText)),
+        ),
+      ],
+    ),
+  );
+}
+
 class ReportListToggle extends StatelessWidget {
   final bool expanded;
   final String label;

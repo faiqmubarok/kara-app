@@ -1,13 +1,11 @@
 import 'dart:convert';
 
-import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kara_app/helpers/date_helper.dart';
 import 'package:kara_app/models/order.dart';
 import 'package:kara_app/models/transaction.dart';
-import 'package:kara_app/services/excel_export_service.dart';
 import 'package:kara_app/services/finance_service.dart';
 import 'package:kara_app/services/transaction_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -50,11 +48,13 @@ void main() {
     double amount, {
     bool cancelled = false,
     String? description,
+    String? category,
   }) => AppTransaction(
     id: type.name,
     type: type,
     amount: amount,
     description: description ?? type.label,
+    category: category,
     paymentMethod: PaymentMethodTx.qris,
     transactionDate: to,
     businessDate: to,
@@ -118,59 +118,45 @@ void main() {
     expect(gap.total.change, 0);
   });
 
-  test('Excel bisa dibuka ulang dengan tanggal bisnis, nominal numerik dan tanpa pembatalan', () {
-    final bytes = ExcelExportService.buildWorkbook(report, []).encode()!;
-    final book = Excel.decodeBytes(bytes);
-    expect(
-      book.tables.keys,
-      containsAll([
-        'Ringkasan',
-        'Rekap Harian',
-        'Detail Pesanan',
-        'Penjualan Produk',
-        'Detail Produk',
-        'Pemasukan',
-        'Pengeluaran',
-        'Penarikan Owner',
-        'Tutup Kas',
-        'Saldo per Metode',
-      ]),
+  test('Laba memakai kategori; bahan, aset, penarikan dan modal hanya memengaruhi kas', () {
+    final period = PeriodStats(
+      from: from,
+      to: to,
+      orders: [order],
+      transactions: [
+        movement(TransactionType.income, 100000, category: 'Modal'),
+        movement(TransactionType.income, 3000, category: 'Sponsor'),
+        movement(TransactionType.expense, 50000, category: 'Bahan Baku', description: 'Susu'),
+        movement(TransactionType.expense, 2000, category: 'Listrik'),
+        movement(TransactionType.expense, 1000, category: 'Pajak'),
+        movement(TransactionType.expense, 2000000, category: 'Pembelian Aset'),
+        movement(TransactionType.ownerWithdrawal, 15000),
+        movement(TransactionType.expense, 999999, cancelled: true),
+      ],
     );
-    expect(book['Ringkasan'].cell(CellIndex.indexByString('B11')).value, IntCellValue(13000));
-    expect(book['Ringkasan'].cell(CellIndex.indexByString('D19')).value, IntCellValue(-1879000));
-    expect(book['Rekap Harian'].cell(CellIndex.indexByString('J3')).value, IntCellValue(85000));
-    expect(book['Rekap Harian'].cell(CellIndex.indexByString('O3')).value, IntCellValue(-1879000));
-    expect(
-      book['Ringkasan'].cell(CellIndex.indexByString('D19')).cellStyle?.numberFormat.formatCode,
-      contains('Rp'),
+    expect(period.profit.estimated, isFalse);
+    expect(period.profit.operating, 2000);
+    expect(period.netProfit, 13000);
+    expect(period.flow.outgoing, 2068000);
+    expect(stats.profit.estimated, isTrue);
+    expect(stats.profit.pendingCount, 5);
+    expect(stats.netProfit, 13000 - 2052000);
+  });
+
+  test('Arus mingguan mencakup minggu kosong, akhir periode pendek, dan hari tanpa penjualan', () {
+    final period = PeriodStats(
+      from: DateTime(2026, 12, 19),
+      to: to,
+      orders: [order],
+      transactions: [
+        movement(TransactionType.expense, 8000),
+        movement(TransactionType.ownerWithdrawal, 2000),
+      ],
     );
-    expect(book['Pengeluaran'].maxRows, 5);
-    expect(book['Pengeluaran'].cell(CellIndex.indexByString('F5')).value, IntCellValue(-2052000));
-    expect(book['Pemasukan'].cell(CellIndex.indexByString('E4')).value, IntCellValue(103000));
-    expect(book['Penarikan Owner'].cell(CellIndex.indexByString('F3')).value, IntCellValue(-15000));
-    expect(
-      book['Pengeluaran'].cell(CellIndex.indexByString('D2')).value.toString(),
-      'QRIS / GoPay',
-    );
-    expect(
-      book['Saldo per Metode'].cell(CellIndex.indexByString('I5')).value,
-      IntCellValue(-1954000),
-    );
-    expect(
-      book['Saldo per Metode'].cell(CellIndex.indexByString('I6')).value,
-      IntCellValue(-1879000),
-    );
-    final items = book['Detail Produk'].rows.skip(1);
-    expect(items.length, 3);
-    expect(items.map((r) => r[1]!.value.toString()), everyElement('#123'));
-    final net = items.map((r) => int.parse(r[10]!.value.toString())).reduce((a, b) => a + b);
-    expect(net, 25000);
-    expect(book['Rekap Harian'].maxRows, 3);
-    expect(
-      book['Detail Pesanan'].cell(CellIndex.indexByString('A2')).value,
-      DateCellValue.fromDateTime(day),
-    );
-    expect(book['Detail Pesanan'].cell(CellIndex.indexByString('B2')).value.toString(), '05:59');
+    expect(period.weeks.map((w) => w.flow.change), [0, 25000, -10000]);
+    expect(period.weeks.last.to, to);
+    expect(period.weeks.last.orderCount, 0);
+    expect(period.weeks.last.from, DateTime(2027, 1, 2));
   });
 
   test('Rentang persis di kedua tabel, halaman ketiga, dan riwayat tanpa pesanan', () async {
@@ -188,7 +174,26 @@ void main() {
       httpClient: MockClient((request) async {
         final uri = request.url;
         requests.add(uri);
-        final isOrder = uri.pathSegments.last == 'orders';
+        if (uri.pathSegments.last == 'cash_balances') {
+          final through = jsonDecode(request.body)['p_date'];
+          return http.Response(
+            jsonEncode({
+              'business_cash': through == '2026-12-27' ? 1003 * 99 : 1003 * 99 + 100200 - 1003,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        if (uri.pathSegments.last == 'cash_transfers') {
+          return http.Response(
+            '[]',
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }
+        final isOrder = uri.pathSegments.last == 'pos_orders';
         final offset = int.parse(uri.queryParameters['offset'] ?? '0');
         final limit = int.parse(uri.queryParameters['limit']!);
         final data = uri.queryParameters['select'] == 'business_date'
@@ -232,7 +237,7 @@ void main() {
     final result = await FinanceService.getPeriodStats(from, to);
     expect(result.revenue, 100200);
     expect(result.amountFor(TransactionType.expense), 1003);
-    expect(requests, hasLength(6));
+    expect(requests, hasLength(7));
     for (final uri in requests) {
       expect(
         uri.queryParametersAll['business_date'],
@@ -242,15 +247,8 @@ void main() {
     requests.clear();
     final withHistory = await FinanceService.reportFor(result);
     expect(withHistory.total.opening, 1003 * 99);
-    expect(requests, hasLength(6));
-    for (final uri in requests) {
-      expect(uri.queryParametersAll['business_date'], ['lte.2026-12-27']);
-      if (uri.pathSegments.last == 'orders') {
-        expect(uri.queryParameters['status'], 'eq.completed');
-      } else {
-        expect(uri.queryParameters['deleted_at'], 'is.null');
-      }
-    }
+    expect(requests, hasLength(2));
+    expect(requests.every((uri) => uri.pathSegments.last == 'cash_balances'), isTrue);
     expect(await TransactionService.previousMonthWithActivity(from), DateTime(2026, 10, 3));
   });
 }

@@ -58,6 +58,7 @@ class AppChip extends StatelessWidget {
   final IconData? icon;
   final EdgeInsetsGeometry margin;
   final MainAxisAlignment alignment;
+  final bool compact;
 
   const AppChip({
     super.key,
@@ -67,16 +68,28 @@ class AppChip extends StatelessWidget {
     this.icon,
     this.margin = const EdgeInsets.only(right: 8),
     this.alignment = MainAxisAlignment.start,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final fg = active ? Colors.white : AppColors.onBackground;
+    final text = Text(
+      label,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+        color: fg,
+      ),
+    );
     return Semantics(
       selected: active,
       button: true,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 160),
         margin: margin,
         decoration: BoxDecoration(
           color: active ? AppColors.primary : AppColors.card,
@@ -89,22 +102,14 @@ class AppChip extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(10),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 12, vertical: 8),
               child: Row(
                 mainAxisAlignment: alignment,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (icon != null) ...[Icon(icon, size: 14, color: fg), const SizedBox(width: 6)],
                   Flexible(
-                    child: Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                        color: fg,
-                      ),
-                    ),
+                    child: compact ? FittedBox(fit: BoxFit.scaleDown, child: text) : text,
                   ),
                 ],
               ),

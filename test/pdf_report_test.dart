@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kara_app/helpers/date_helper.dart';
 import 'package:kara_app/models/cashier_daily_summary.dart';
-import 'package:kara_app/models/daily_cash_record.dart';
 import 'package:kara_app/models/order.dart';
 import 'package:kara_app/models/transaction.dart';
 import 'package:kara_app/services/business_query.dart';
@@ -67,44 +66,21 @@ void main() {
     updatedAt: day,
   );
 
-  DailyCashRecord closing(DateTime date, {double difference = 0, double cash = 20000}) =>
-      DailyCashRecord(
-        id: dateKey(date),
-        businessDate: date,
-        openingCash: 100000,
-        closingCashExpected: 100000 + cash,
-        closingCashActual: 100000 + cash + difference,
-        floatCash: 100000,
-        cashDeposited: cash + difference,
-        cashVariance: difference,
-        isFinalized: true,
-        createdAt: date,
-        updatedAt: date,
-      );
+  CashierDailySummary drawer(PeriodStats stats) => CashierDailySummary.fromJson({
+    'business_date': dateKey(day),
+    'is_today': false,
+    'completed_count': stats.orderCount,
+    'processing_count': 0,
+    'cancelled_count': 0,
+    'cash_sales': stats.sales(PaymentMethodType.cash),
+    'qris_sales': stats.sales(PaymentMethodType.qris),
+    'opening_cash': 100000,
+    'expected_cash': 100000 + stats.sales(PaymentMethodType.cash),
+    'products': [],
+  });
 
-  CashierDailySummary drawer(PeriodStats stats, {bool closed = false}) =>
-      CashierDailySummary.fromJson({
-        'business_date': dateKey(day),
-        'is_today': false,
-        'is_finalized': closed,
-        'previous_unclosed': false,
-        'completed_count': stats.orderCount,
-        'processing_count': 0,
-        'cancelled_count': 0,
-        'cash_sales': stats.sales(PaymentMethodType.cash),
-        'qris_sales': stats.sales(PaymentMethodType.qris),
-        'opening_cash': 100000,
-        'expected_cash': 100000 + stats.sales(PaymentMethodType.cash),
-        'products': [],
-      });
-
-  Future<int> render(
-    String name,
-    FinancialReport report,
-    List<DailyCashRecord> records, {
-    CashierDailySummary? summary,
-  }) async {
-    final bytes = await PdfExportService.buildPdf(report, records, drawer: summary);
+  Future<int> render(String name, FinancialReport report, {CashierDailySummary? summary}) async {
+    final bytes = await PdfExportService.buildPdf(report, drawer: summary);
     final contents = latin1.decode(bytes);
     expect(contents, startsWith('%PDF-'));
     expect(contents.trimRight(), endsWith('%%EOF'));
@@ -124,14 +100,14 @@ void main() {
       transactions: [expense('Pembelian susu', 30000), expense('Parkir', 5000)],
     );
     final report = FinancialReport(stats, {});
-    final summary = drawer(stats, closed: true);
+    final summary = drawer(stats);
     expect(stats.grossProfit, 52000);
     expect(report.total.change, 45000);
     expect(summary.expectedCash, 120000);
-    expect(await render('Simulasi_Harian', report, [closing(day)], summary: summary), 2);
+    expect(await render('Simulasi_Harian', report, summary: summary), 2);
   });
 
-  test('Bulanan menghitung hari unik, selisih dua arah dan hari tanpa tutup kas', () async {
+  test('Bulanan menghitung seluruh hari dan penjualan tunai', () async {
     final stats = PeriodStats(
       from: month,
       to: end,
@@ -147,30 +123,14 @@ void main() {
         expense('Gas', 300000),
       ],
     );
-    final records = [
-      for (final d in stats.byDay.where((d) => d.from != end))
-        closing(
-          d.from,
-          cash: d.sales(PaymentMethodType.cash),
-          difference: d.from.day == 12
-              ? -10000
-              : d.from.day == 16
-              ? 5000
-              : 0,
-        ),
-    ];
-    final cash = CashClosingSummary(stats, records);
-    expect(cash.activeDays, hasLength(31));
-    expect(cash.unclosedDays, {end});
-    expect(cash.variance, -5000);
-    expect(cash.discrepancies, hasLength(2));
+    expect(stats.byDay, hasLength(31));
     expect(stats.averageOrder, 40000);
     expect(stats.countFor(PaymentMethodType.cash), 160);
     final report = FinancialReport(stats, {PaymentMethodTx.cash: 7000000});
-    expect(await render('Simulasi_Bulanan', report, records), inInclusiveRange(2, 3));
+    expect(await render('Simulasi_Bulanan', report), inInclusiveRange(2, 3));
   });
 
-  test('Harian ramai dapat berlanjut di banyak halaman sebelum tutup kas', () async {
+  test('Harian ramai dapat berlanjut di banyak halaman', () async {
     final stats = PeriodStats(
       from: day,
       to: day,
@@ -178,16 +138,16 @@ void main() {
       transactions: [expense('Belanja ' * 300, 50000)],
     );
     expect(
-      await render('Harian_Ramai', FinancialReport(stats, {}), [], summary: drawer(stats)),
+      await render('Harian_Ramai', FinancialReport(stats, {}), summary: drawer(stats)),
       greaterThan(4),
     );
   });
 
-  test('Bulan kosong tanpa tutup kas membawa saldo sebelumnya', () async {
+  test('Bulan kosong membawa saldo sebelumnya', () async {
     final stats = PeriodStats(from: month, to: end, orders: [], transactions: []);
     final report = FinancialReport(stats, {PaymentMethodTx.bank: -45000});
-    expect(CashClosingSummary(stats, []).deposits, isNull);
+    expect(report.total.closing, -45000);
     expect(stats.averageOrder, isNull);
-    expect(await render('Bulanan_Kosong', report, []), 2);
+    expect(await render('Bulanan_Kosong', report), 2);
   });
 }

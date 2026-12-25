@@ -1,26 +1,21 @@
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../helpers/date_helper.dart';
-import '../../models/daily_cash_record.dart';
 import '../finance_service.dart';
 import 'report_pdf_components.dart';
 
-List<pw.Widget> monthlyReportPdf(FinancialReport report, List<DailyCashRecord> records) {
+List<pw.Widget> monthlyReportPdf(FinancialReport report) {
   final stats = report.stats;
   final flow = report.total;
-  final cash = CashClosingSummary(stats, records);
-  final unclosed = cash.unclosedDays.toList()..sort();
   return [
-    metrics([
-      ('Omzet', money(stats.revenue)),
-      ('Laba kotor', money(stats.grossProfit)),
-      ('Pengeluaran', money(flow.expenses)),
-      ('Perubahan saldo', money(flow.change)),
-    ]),
-    ...section('01    Statistik penjualan', profitTable(stats, monthly: true)),
-    ...section('02    Penjualan per minggu', _weeklySales(stats)),
+    profitMetrics(stats),
+    ...section(
+      '01    Perhitungan laba',
+      profitTable(stats, monthly: true),
+      caption: stats.profit.estimated ? stats.profit.note : null,
+    ),
+    ...section('02    Penjualan dan arus kas per minggu', _weeklyPerformance(stats)),
     ...section('03    Penerimaan pembayaran', paymentsTable(stats, monthly: true)),
-    pw.NewPage(),
     ...section('04    Penjualan per produk', productTable(stats, monthly: true), split: true),
     ...section(
       '05    Rekap pengeluaran',
@@ -45,71 +40,32 @@ List<pw.Widget> monthlyReportPdf(FinancialReport report, List<DailyCashRecord> r
           'Saldo mengikuti transaksi tercatat hingga akhir periode. Cocokkan QRIS dan bank '
           'dengan dana yang sudah masuk. Pengeluaran bisa mencakup belanja stok atau peralatan.',
     ),
-    ...section(
-      '07    Rekap tutup kas',
-      reportTable(
-        ['Keterangan', 'Hasil'],
-        [
-          ['Hari dengan aktivitas pesanan', '${cash.activeDays.length} hari'],
-          ['Hari aktif sudah tutup kas', '${cash.activeDays.length - unclosed.length} hari'],
-          ['Hari aktif belum tutup kas', '${unclosed.length} hari'],
-          if (cash.records.isNotEmpty) ...[
-            ['Hari dengan selisih kas', '${cash.discrepancies.length} hari'],
-            ['Total selisih kas bersih', money(cash.variance)],
-          ],
-        ],
-        total: cash.records.isEmpty ? null : ['Total setoran bersih', money(cash.deposits)],
-      ),
-      caption: [
-        if (cash.records.isEmpty) 'Belum ada tutup kas pada periode ini.',
-        if (unclosed.isNotEmpty) 'Tanggal belum ditutup: ${unclosed.map((d) => d.day).join(', ')}.',
-        if (cash.records.isNotEmpty) 'Setoran ke owner tetap termasuk dalam saldo usaha.',
-      ].join(' '),
-    ),
-    if (cash.discrepancies.isNotEmpty)
-      ...section(
-        '08    Selisih kas yang perlu diperiksa',
-        reportTable(
-          ['Tanggal', 'Kas sistem', 'Kas aktual', 'Selisih'],
-          [
-            for (final r in cash.discrepancies)
-              [
-                formatBusinessDateShort(r.businessDate),
-                money(r.closingCashExpected),
-                money(r.closingCashActual),
-                money(r.cashVariance ?? r.signedVariance),
-              ],
-          ],
-          widths: [25, 25, 25, 25],
-        ),
-        split: true,
-      ),
+    ...cashDetails(report),
   ];
 }
 
-pw.Widget _weeklySales(PeriodStats stats) {
-  final weeks = stats.salesByWeek;
-  final peak = weeks.fold(0.0, (max, w) => w.revenue > max ? w.revenue : max);
+pw.Widget _weeklyPerformance(PeriodStats stats) {
   return reportTable(
-    ['Periode', 'Perbandingan omzet', 'Omzet'],
+    ['Periode', 'Omzet', 'Masuk', 'Keluar', 'Arus kas bersih'],
     [
-      for (final week in weeks)
+      for (final week in stats.weeks)
         [
           week.from == week.to
               ? formatBusinessDateShort(week.from)
               : '${week.from.day}–${formatBusinessDateShort(week.to)}',
-          pw.LinearProgressIndicator(
-            value: peak == 0 ? 0 : week.revenue / peak,
-            valueColor: ink,
-            backgroundColor: shaded,
-            minHeight: 6,
-          ),
-          money(week.revenue),
+          money(week.flow.sales),
+          money(week.flow.incoming),
+          money(week.flow.outgoing),
+          money(week.flow.change),
         ],
     ],
-    widths: [26, 47, 27],
-    numericFrom: 2,
-    total: ['Total', '', money(stats.revenue)],
-    empty: 'Belum ada penjualan pada periode ini.',
+    widths: [21, 19, 19, 19, 22],
+    total: [
+      'Total',
+      money(stats.revenue),
+      money(stats.flow.incoming),
+      money(stats.flow.outgoing),
+      money(stats.flow.change),
+    ],
   );
 }

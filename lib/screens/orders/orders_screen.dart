@@ -6,6 +6,7 @@ import '../../services/order_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_chip.dart';
 import '../../widgets/app_sheet_frame.dart';
+import '../transactions/cash_movements_screen.dart';
 import '../transactions/widgets/period_bar.dart';
 import '../transactions/widgets/report_section_card.dart';
 import '../transactions/widgets/transaction_entry_tile.dart';
@@ -131,6 +132,16 @@ class _OrdersScreenState extends State<OrdersScreen> with BusinessDayListener {
                             const Text(
                               'Pesanan',
                               style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+                            ),
+                            TextButton.icon(
+                              icon: const Icon(Icons.account_balance_wallet_outlined),
+                              label: const Text('Mutasi Kas'),
+                              onPressed: () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) => CashMovementsScreen(date: _date, cashier: true),
+                                ),
+                              ),
                             ),
                             if (!current)
                               TextButton(

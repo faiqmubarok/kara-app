@@ -10,7 +10,7 @@ import '../../../widgets/app_button.dart';
 import '../../../widgets/app_sheet_frame.dart';
 import '../../../widgets/app_text_field.dart';
 import '../../transactions/widgets/report_section_card.dart';
-import '../../transactions/widgets/tutup_kas_sheet.dart' show CashSummaryCard;
+import '../../transactions/widgets/cash_summary_card.dart' show CashSummaryCard;
 
 class CashierReportSheet extends StatefulWidget {
   const CashierReportSheet({super.key, required this.date, this.checkCash = false});
@@ -32,7 +32,7 @@ class _CashierReportSheetState extends State<CashierReportSheet> {
   }
 
   Future<void> _openCheck() async {
-    // Ambil ulang saat masuk dan keluar agar hasil finalisasi perangkat lain terbaca.
+    // Ambil ulang saat masuk dan keluar agar saldo mengikuti transaksi terbaru.
     await AppSheetFrame.show<void>(
       context,
       (_) => CashierReportSheet(date: widget.date, checkCash: true),
@@ -48,9 +48,7 @@ class _CashierReportSheetState extends State<CashierReportSheet> {
       final data = ready ? snapshot.data : null;
       return AppSheetFrame(
         title: widget.checkCash ? 'Cek Kas' : 'Laporan Harian',
-        subtitle: Text(
-          '${formatBusinessDate(widget.date)}${data?.isFinalized == true ? ' • Sudah ditutup' : ''}',
-        ),
+        subtitle: Text(formatBusinessDate(widget.date)),
         body: !ready
             ? widget.checkCash
                   ? const ReportSkeleton('Memuat data kas', sections: 1, fields: 1)
@@ -60,7 +58,7 @@ class _CashierReportSheetState extends State<CashierReportSheet> {
             : widget.checkCash
             ? data.canCheck
                   ? CashCheckForm(summary: data)
-                  : const Text('Cek kas hanya tersedia pada hari bisnis aktif yang belum ditutup.')
+                  : const Text('Cek kas hanya tersedia pada hari bisnis aktif.')
             : _Report(data),
         footer: data == null
             ? null
@@ -133,7 +131,7 @@ class _Report extends StatelessWidget {
   );
 }
 
-/// Nominal hanya hidup selama sheet terbuka. Tidak ada penyimpanan atau finalisasi.
+/// Nominal hanya hidup selama sheet terbuka. Hasil tidak disimpan.
 class CashCheckForm extends StatefulWidget {
   const CashCheckForm({super.key, required this.summary});
   final CashierDailySummary summary;
@@ -196,7 +194,7 @@ class _CashCheckFormState extends State<CashCheckForm> {
             ),
           ),
         const Text(
-          'Hasil cek ini tidak disimpan. Tutup kas dilakukan oleh owner.',
+          'Hasil cek ini tidak disimpan.',
           style: TextStyle(fontSize: 13, color: AppColors.primaryLight),
         ),
       ],

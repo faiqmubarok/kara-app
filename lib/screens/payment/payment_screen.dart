@@ -154,15 +154,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
         cashTendered: method == PaymentMethod.cash ? _cashPaid : null,
         changeAmount: method == PaymentMethod.cash ? change : null,
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _processing = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            error is BusinessDayClosed
-                ? 'Kas sudah ditutup. Pesanan baru bisa dibuat mulai pukul 06.00 WIB.'
-                : 'Pesanan belum terkonfirmasi. Periksa koneksi dan daftar pesanan sebelum mencoba lagi.',
+            'Pesanan belum terkonfirmasi. Periksa koneksi dan daftar pesanan sebelum mencoba lagi.',
           ),
           backgroundColor: AppColors.dangerText,
           behavior: SnackBarBehavior.floating,

@@ -12,7 +12,7 @@ import '../../../widgets/app_button.dart';
 import '../../../widgets/app_sheet_frame.dart';
 import 'financial_report_sections.dart';
 import 'report_section_card.dart';
-import 'tutup_kas_sheet.dart';
+import 'cash_summary_card.dart';
 
 class DailyReportModal extends StatefulWidget {
   final DateTime businessDate;
@@ -34,12 +34,8 @@ class _DailyReportModalState extends State<DailyReportModal> {
     setState(() => _exporting = true);
     try {
       final origin = Offset.zero & MediaQuery.sizeOf(context);
-      // PDF harian hanya menampilkan perubahan saldo, tanpa riwayat saldo awal.
-      await PdfExportService.export(
-        FinancialReport(stats, {}),
-        drawer: drawer,
-        shareOrigin: origin,
-      );
+      final report = await FinanceService.reportFor(stats);
+      await PdfExportService.export(report, drawer: drawer, shareOrigin: origin);
     } catch (error) {
       if (mounted) {
         await showDialog<void>(
@@ -98,8 +94,6 @@ class _DailyReportModalState extends State<DailyReportModal> {
     final stats = _stats;
     final products = stats?.salesByProduct ?? [];
     final drawer = _drawer;
-    final finalized = drawer?.isFinalized == true;
-    final today = DateUtils.isSameDay(widget.businessDate, todayBusinessDate());
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.92,
@@ -111,22 +105,7 @@ class _DailyReportModalState extends State<DailyReportModal> {
           children: [
             AppSheetHeader(
               title: 'Laporan Harian',
-              subtitle: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    formatBusinessDate(widget.businessDate),
-                    style: const TextStyle(fontSize: 13, color: AppColors.primaryLight),
-                  ),
-                  if (finalized)
-                    const Text(
-                      'Sudah ditutup',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                ],
-              ),
+              subtitle: Text(formatBusinessDate(widget.businessDate)),
             ),
             Expanded(
               child: ListView(
@@ -146,11 +125,7 @@ class _DailyReportModalState extends State<DailyReportModal> {
                     const SizedBox(height: 16),
                     _PaymentDetails(drawer: drawer),
                     const SizedBox(height: 16),
-                    CashSummaryCard(
-                      title: 'Rekonsiliasi Kas',
-                      subtitle: 'Cocokkan dengan uang tunai di laci.',
-                      summary: drawer,
-                    ),
+                    CashSummaryCard(title: 'Mutasi Kas Kasir', summary: drawer),
                     const SizedBox(height: 16),
                     _QrisDetails(flow: BalanceFlow(stats, 0, PaymentMethodTx.qris)),
                     if (products.isNotEmpty) ...[
@@ -164,26 +139,6 @@ class _DailyReportModalState extends State<DailyReportModal> {
                       variant: AppButtonVariant.outline,
                       isLoading: _exporting,
                       onPressed: () => _export(stats, drawer),
-                    ),
-                    const SizedBox(height: 12),
-                    AppButton(
-                      label: finalized
-                          ? 'Lihat Hasil Tutup Kas'
-                          : today
-                          ? 'Tutup Kas Hari Ini'
-                          : 'Tutup Kas',
-                      prefixIcon: finalized
-                          ? Icons.receipt_long_outlined
-                          : Icons.lock_outline_rounded,
-                      onPressed: _exporting
-                          ? null
-                          : () => AppSheetFrame.show<void>(
-                              context,
-                              (_) => TutupKasSheet(
-                                businessDate: widget.businessDate,
-                                onFinalized: _load,
-                              ),
-                            ),
                     ),
                   ],
                 ],
@@ -255,7 +210,7 @@ class _ProfitDetails extends StatelessWidget {
     return ReportSectionCard(
       icon: Icons.calculate_outlined,
       title: 'Rincian Laba',
-      subtitle: 'Penjualan setelah diskon dikurangi HPP.',
+      subtitle: 'Belanja bahan baku diperhitungkan melalui HPP.',
       child: Column(
         children: [
           ReportInfoRow('Total penjualan', reportIdr(stats.revenue)),
@@ -267,6 +222,18 @@ class _ProfitDetails extends StatelessWidget {
             highlight: true,
             color: stats.grossProfit < 0 ? AppColors.danger : null,
           ),
+          ReportInfoRow('Pendapatan lain', reportIdr(stats.profit.otherIncome)),
+          ReportInfoRow('Beban operasional', reportIdr(-stats.profit.operating)),
+          if (stats.profit.tax > 0) ReportInfoRow('Pajak', reportIdr(-stats.profit.tax)),
+          if (stats.profit.pendingExpense > 0)
+            ReportInfoRow('Belum berkategori', reportIdr(-stats.profit.pendingExpense)),
+          const Divider(height: 20),
+          ReportInfoRow(
+            stats.profit.estimated ? 'Laba bersih (estimasi)' : 'Laba bersih',
+            reportIdr(stats.netProfit),
+            highlight: true,
+          ),
+          if (stats.profit.estimated) ProfitNotice(stats.profit.note),
         ],
       ),
     );
@@ -310,6 +277,8 @@ class _QrisDetails extends StatelessWidget {
           ReportInfoRow('Pengeluaran QRIS', '-${reportIdr(flow.expenses)}'),
           if (flow.withdrawals > 0)
             ReportInfoRow('Penarikan owner', '-${reportIdr(flow.withdrawals)}'),
+          if (flow.netTransfer != 0)
+            ReportInfoRow('Transfer neto', reportIdr(flow.netTransfer, signed: true)),
           const Divider(height: 20),
           ReportInfoRow('Perubahan saldo', reportIdr(flow.change), highlight: true),
         ],

@@ -1,7 +1,7 @@
-import '../models/daily_cash_record.dart';
 import '../models/order.dart';
 import '../models/transaction.dart';
-import 'business_query.dart';
+import '../models/cash.dart';
+import 'cash_service.dart';
 import 'order_service.dart';
 import 'transaction_service.dart';
 
@@ -15,12 +15,14 @@ class PeriodStats {
   final DateTime to;
   final List<Order> orders;
   final List<AppTransaction> transactions;
+  final List<CashTransfer> transfers;
 
   PeriodStats({
     required this.from,
     required this.to,
     required this.orders,
     required this.transactions,
+    this.transfers = const [],
   });
 
   // ── Penjualan ──────────────────────────────────────────────────────────────
@@ -59,13 +61,32 @@ class PeriodStats {
       .where((t) => t.isActive)
       .toList();
 
-  bool get isEmpty => orders.isEmpty && transactions.isEmpty;
+  bool get isEmpty => orders.isEmpty && transactions.isEmpty && transfers.isEmpty;
+
+  Map<String, double> get withdrawalsByOwner {
+    final result = <String, double>{};
+    for (final tx in activeTransactions.where((tx) => tx.type == TransactionType.ownerWithdrawal)) {
+      result.update(tx.creator, (v) => v + tx.amount, ifAbsent: () => tx.amount);
+    }
+    return result;
+  }
 
   double amountFor(TransactionType type, {PaymentMethodTx? method}) => activeTransactions
       .where((tx) => tx.type == type && (method == null || tx.paymentMethod == method))
       .fold(0.0, (sum, tx) => sum + tx.amount);
 
   late final flow = BalanceFlow(this, 0);
+
+  // Belanja stok sudah dibebankan melalui HPP saat produk terjual.
+  late final profit = ProfitSummary(
+    activeTransactions,
+    grossProfit,
+    missingCost: completedOrders.any(
+      (o) => o.items.isEmpty || o.items.any((i) => i.costTotal <= 0),
+    ),
+  );
+  double get netProfit => profit.net;
+  double get netMargin => revenue > 0 ? netProfit / revenue * 100 : 0;
 
   List<({String description, int count, double total})> get expensesByDescription {
     final totals = <String, ({int count, double total})>{};
@@ -85,8 +106,13 @@ class PeriodStats {
 
   List<PeriodStats> get byDay {
     final days = <DateTime, PeriodStats>{};
-    PeriodStats day(DateTime d) =>
-        days.putIfAbsent(d, () => PeriodStats(from: d, to: d, orders: [], transactions: []));
+    PeriodStats day(DateTime d) => days.putIfAbsent(
+      d,
+      () => PeriodStats(from: d, to: d, orders: [], transactions: [], transfers: []),
+    );
+    for (final transfer in transfers) {
+      day(transfer.businessDate).transfers.add(transfer);
+    }
     for (final order in orders) {
       day(order.salesDate).orders.add(order);
     }
@@ -133,32 +159,33 @@ class PeriodStats {
     return map.values.toList()..sort((a, b) => b.omzet.compareTo(a.omzet));
   }
 
-  // ── Penjualan per minggu ───────────────────────────────────────────────────
+  /// Interval 1–7, 8–14, dst. Gunakan tanggal bisnis, termasuk minggu tanpa penjualan.
+  late final weeks = _groupWeeks();
 
-  List<WeeklySales> get salesByWeek {
-    if (completedOrders.isEmpty) return [];
-
-    final map = <int, WeeklySales>{}; // key = week number within period
-    for (final o in completedOrders) {
-      final d = o.salesDate;
-      final diff = d.difference(from).inDays;
-      final weekNum = (diff / 7).floor();
-      final weekStart = from.add(Duration(days: weekNum * 7));
-      final weekEnd = weekStart.add(const Duration(days: 6));
-
-      final existing = map[weekNum];
-      if (existing != null) {
-        map[weekNum] = existing.copyWith(revenue: existing.revenue + o.total);
-      } else {
-        map[weekNum] = WeeklySales(
-          weekNum: weekNum + 1,
-          from: weekStart,
-          to: weekEnd.isAfter(to) ? to : weekEnd,
-          revenue: o.total,
-        );
-      }
+  List<PeriodStats> _groupWeeks() {
+    DateTime date(int offset) => DateTime(from.year, from.month, from.day + offset);
+    final result = [
+      for (var i = 0; !date(i).isAfter(to); i += 7)
+        PeriodStats(
+          from: date(i),
+          to: date(i + 6).isAfter(to) ? to : date(i + 6),
+          orders: [],
+          transactions: [],
+        ),
+    ];
+    final start = DateTime.utc(from.year, from.month, from.day);
+    PeriodStats week(DateTime d) {
+      final date = DateTime.utc(d.year, d.month, d.day);
+      return result[date.difference(start).inDays ~/ 7];
     }
-    return map.values.toList()..sort((a, b) => a.weekNum.compareTo(b.weekNum));
+
+    for (final o in completedOrders) {
+      week(o.salesDate).orders.add(o);
+    }
+    for (final tx in activeTransactions) {
+      week(tx.businessDate).transactions.add(tx);
+    }
+    return result;
   }
 }
 
@@ -180,31 +207,59 @@ class ProductSalesSummary {
   double get margin => omzet > 0 ? profit / omzet * 100 : 0;
 }
 
-/// Penjualan satu minggu dalam periode.
-class WeeklySales {
-  final int weekNum;
-  final DateTime from;
-  final DateTime to;
-  final double revenue;
+class ProfitSummary {
+  final double gross;
+  final bool missingCost;
+  double operating = 0, otherIncome = 0, tax = 0, materials = 0, assets = 0, capital = 0;
+  double pendingExpense = 0, pendingIncome = 0;
+  int pendingCount = 0;
 
-  const WeeklySales({
-    required this.weekNum,
-    required this.from,
-    required this.to,
-    required this.revenue,
-  });
+  ProfitSummary(List<AppTransaction> transactions, this.gross, {required this.missingCost}) {
+    for (final tx in transactions) {
+      if (tx.type == TransactionType.ownerWithdrawal) continue;
+      switch (tx.classification) {
+        case null:
+          pendingCount++;
+          if (tx.type.isCredit) {
+            pendingIncome += tx.amount;
+          } else {
+            pendingExpense += tx.amount;
+          }
+        case CashCategory.materials:
+          materials += tx.amount;
+        case CashCategory.asset:
+          assets += tx.amount;
+        case CashCategory.tax:
+          tax += tx.amount;
+        case CashCategory.capital:
+          capital += tx.amount;
+        case CashCategory.sponsorship || CashCategory.partnership || CashCategory.otherIncome:
+          otherIncome += tx.amount;
+        default:
+          operating += tx.amount;
+      }
+    }
+  }
 
-  WeeklySales copyWith({double? revenue}) =>
-      WeeklySales(weekNum: weekNum, from: from, to: to, revenue: revenue ?? this.revenue);
+  // Estimasi konservatif: bebankan belanja sementara, jangan akui modal sebagai laba.
+  double get net => gross + otherIncome - operating - tax - pendingExpense;
+  bool get estimated => pendingCount > 0 || missingCost;
+  String get note => [
+    if (pendingCount > 0) '$pendingCount transaksi perlu kategori.',
+    if (pendingExpense > 0) 'Belanja tanpa kategori sementara mengurangi laba.',
+    if (pendingIncome > 0) 'Pemasukan tanpa kategori belum masuk laba.',
+    if (missingCost) 'Ada produk terjual dengan HPP kosong atau nol.',
+  ].join(' ');
 }
 
-/// Uang usaha, termasuk tunai yang sudah diserahkan ke owner saat tutup kas.
+/// Perpindahan hanya mengubah posisi per metode; biaya masuk pengeluaran.
 class BalanceFlow {
   final double opening;
   final double sales;
   final double income;
   final double expenses;
   final double withdrawals;
+  final double netTransfer;
 
   BalanceFlow(PeriodStats stats, this.opening, [PaymentMethodTx? method])
     : sales = switch (method) {
@@ -215,9 +270,12 @@ class BalanceFlow {
       },
       income = stats.amountFor(TransactionType.income, method: method),
       expenses = stats.amountFor(TransactionType.expense, method: method),
-      withdrawals = stats.amountFor(TransactionType.ownerWithdrawal, method: method);
+      withdrawals = stats.amountFor(TransactionType.ownerWithdrawal, method: method),
+      netTransfer = stats.transfers.fold(0.0, (sum, t) => sum + t.effect(method));
 
-  double get change => sales + income - expenses - withdrawals;
+  double get incoming => sales + income;
+  double get outgoing => expenses + withdrawals;
+  double get change => incoming - outgoing + netTransfer;
   double get closing => opening + change;
 }
 
@@ -225,7 +283,8 @@ class FinancialReport {
   final PeriodStats stats;
   final Map<PaymentMethodTx, double> opening;
 
-  FinancialReport(this.stats, this.opening);
+  final Map<CashAccount, double> pockets;
+  FinancialReport(this.stats, this.opening, {this.pockets = const {}});
 
   late final total = BalanceFlow(stats, opening.values.fold(0.0, (sum, v) => sum + v));
   late final balances = {
@@ -249,34 +308,6 @@ class FinancialReport {
   }
 }
 
-/// Jumlah hari aktif memakai tanggal pesanan, sedangkan setoran dan selisih
-/// mengikuti seluruh hasil tutup kas resmi, termasuk hari tanpa pesanan.
-class CashClosingSummary {
-  final Set<DateTime> activeDays;
-  final List<DailyCashRecord> records;
-
-  CashClosingSummary(PeriodStats stats, List<DailyCashRecord> records)
-    : activeDays = stats.orders.map((order) => order.salesDate).toSet(),
-      records = records.where((record) => record.isFinalized).toList();
-
-  late final unclosedDays = activeDays.difference(records.map((r) => r.businessDate).toSet());
-  late final discrepancies = records.where((r) => r.hasVariance).toList();
-
-  double? get variance => _sum((r) => r.cashVariance ?? r.signedVariance);
-  double? get deposits => _sum((r) => r.cashDeposited);
-
-  double? _sum(double? Function(DailyCashRecord) amount) {
-    if (records.isEmpty) return null;
-    var total = 0.0;
-    for (final record in records) {
-      final value = amount(record);
-      if (value == null) return null;
-      total += value;
-    }
-    return total;
-  }
-}
-
 // =============================================================================
 // Service
 // =============================================================================
@@ -286,52 +317,42 @@ class FinanceService {
 
   /// Ambil semua data dalam rentang [from]–[to] berdasarkan business_date.
   static Future<PeriodStats> getPeriodStats(DateTime from, DateTime to) async {
-    final (orders, transactions) = await (
+    final (orders, transactions, transfers) = await (
       OrderService.fetchByDateRange(from, to),
       TransactionService.fetchByDateRange(from, to),
+      CashService.transfers(from, to),
     ).wait;
 
-    return PeriodStats(from: from, to: to, orders: orders, transactions: transactions);
+    return PeriodStats(
+      from: from,
+      to: to,
+      orders: orders,
+      transactions: transactions,
+      transfers: transfers,
+    );
   }
 
   static Future<FinancialReport> reportFor(PeriodStats stats) async {
     final from = stats.from;
     final previous = DateTime(from.year, from.month, from.day - 1);
-    return FinancialReport(stats, await balancesThrough(previous));
-  }
-
-  /// Saldo usaha sampai akhir tanggal bisnis, termasuk hari tanpa transaksi.
-  static Future<Map<PaymentMethodTx, double>> balancesThrough(DateTime date) async {
-    final (sales, movements) = await (
-      fetchBusinessRows(
-        table: 'orders',
-        to: date,
-        columns: 'payment_method,total',
-        filters: {'status': 'completed'},
-        parse: (row) => (
-          PaymentMethodTx.fromValue(row['payment_method'] as String? ?? 'cash'),
-          (row['total'] as num).toDouble(),
-        ),
-      ),
-      fetchBusinessRows(
-        table: 'transactions',
-        to: date,
-        columns: 'payment_method,transaction_type,amount',
-        activeOnly: true,
-        parse: (row) {
-          final type = TransactionType.fromValue(row['transaction_type'] as String);
-          final amount = (row['amount'] as num).toDouble();
-          return (
-            PaymentMethodTx.fromValue(row['payment_method'] as String),
-            type.isCredit ? amount : -amount,
-          );
-        },
-      ),
+    final (before, after) = await (
+      CashService.balances(previous),
+      CashService.balances(stats.to),
     ).wait;
     final balances = <PaymentMethodTx, double>{};
-    for (final (method, amount) in sales.followedBy(movements)) {
-      balances[method] = (balances[method] ?? 0) + amount;
+    for (final entry in before.entries) {
+      final method = entry.key.method;
+      balances[method] = (balances[method] ?? 0) + entry.value;
     }
-    return balances;
+    final report = FinancialReport(stats, balances, pockets: after);
+    for (final method in PaymentMethodTx.values) {
+      final actual = after.entries
+          .where((e) => e.key.method == method)
+          .fold(0.0, (sum, e) => sum + e.value);
+      if (((report.closing[method] ?? 0) - actual).abs() > 0.005) {
+        throw StateError('Saldo berubah. Muat ulang laporan.');
+      }
+    }
+    return report;
   }
 }
