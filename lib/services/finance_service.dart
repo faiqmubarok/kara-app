@@ -1,6 +1,7 @@
 import '../models/order.dart';
 import '../models/transaction.dart';
 import '../models/cash.dart';
+import '../helpers/date_helper.dart';
 import 'cash_service.dart';
 import 'order_service.dart';
 import 'transaction_service.dart';
@@ -126,7 +127,13 @@ class PeriodStats {
 
   Iterable<({Order order, OrderItem item, double omzet})> get soldItems sync* {
     for (final o in completedOrders.reversed) {
-      // Bagi diskon pesanan secara proporsional agar jumlah baris sama dengan omzet.
+      if (o.hasItemDiscounts) {
+        for (final item in o.items) {
+          yield (order: o, item: item, omzet: item.subtotal - item.discountAmount!);
+        }
+        continue;
+      }
+      // Pesanan lama tidak menyimpan cakupan promo saat transaksi.
       final base = o.items.fold(0.0, (sum, item) => sum + item.subtotal);
       var cumulative = 0.0;
       var allocated = 0.0;
@@ -154,6 +161,8 @@ class PeriodStats {
         qty: (existing?.qty ?? 0) + item.quantity,
         omzet: (existing?.omzet ?? 0) + sale.omzet,
         hpp: (existing?.hpp ?? 0) + item.costTotal,
+        discount: (existing?.discount ?? 0) + item.subtotal - sale.omzet,
+        missingCost: (existing?.missingCost ?? false) || item.costTotal <= 0,
       );
     }
     return map.values.toList()..sort((a, b) => b.omzet.compareTo(a.omzet));
@@ -195,6 +204,8 @@ class ProductSalesSummary {
   final int qty;
   final double omzet;
   final double hpp;
+  final double discount;
+  final bool missingCost;
   double get profit => omzet - hpp;
 
   const ProductSalesSummary({
@@ -202,6 +213,8 @@ class ProductSalesSummary {
     required this.qty,
     required this.omzet,
     required this.hpp,
+    this.discount = 0,
+    this.missingCost = false,
   });
 
   double get margin => omzet > 0 ? profit / omzet * 100 : 0;
@@ -279,19 +292,75 @@ class BalanceFlow {
   double get closing => opening + change;
 }
 
+/// Kas Kasir dan Kas Tunai memakai metode yang sama, tetapi saldonya terpisah.
+class PocketFlow {
+  final double opening;
+  final double sales;
+  double income = 0, expenses = 0, withdrawals = 0, transferIn = 0, transferOut = 0;
+
+  PocketFlow(PeriodStats stats, CashAccount account, this.opening)
+    : sales = switch (account) {
+        CashAccount.cashier => stats.sales(PaymentMethodType.cash),
+        CashAccount.gopay => stats.sales(PaymentMethodType.qris),
+        _ => 0,
+      } {
+    for (final tx in stats.activeTransactions) {
+      if (CashAccount.forTransaction(tx) != account) continue;
+      switch (tx.type) {
+        case TransactionType.income:
+          income += tx.amount;
+        case TransactionType.expense:
+          expenses += tx.amount;
+        case TransactionType.ownerWithdrawal:
+          withdrawals += tx.amount;
+      }
+    }
+    // Biaya transfer sudah tercatat sebagai transaksi pengeluaran.
+    for (final transfer in stats.transfers) {
+      if (transfer.source == account) transferOut += transfer.amount;
+      if (transfer.destination == account) transferIn += transfer.amount;
+    }
+  }
+
+  double get closing =>
+      opening + sales + income - expenses - withdrawals + transferIn - transferOut;
+  bool get hasActivity =>
+      opening != 0 || sales + income + expenses + withdrawals + transferIn + transferOut > 0;
+}
+
 class FinancialReport {
   final PeriodStats stats;
+  final PeriodStats? previousMonth;
   final Map<PaymentMethodTx, double> opening;
 
-  final Map<CashAccount, double> pockets;
-  FinancialReport(this.stats, this.opening, {this.pockets = const {}});
+  final Map<CashAccount, double> pockets, openingPockets;
+  FinancialReport(this.stats, this.opening, {this.pockets = const {}, this.previousMonth})
+    : openingPockets = const {};
+
+  FinancialReport.fromPockets(
+    this.stats,
+    this.openingPockets, {
+    this.pockets = const {},
+    this.previousMonth,
+  }) : opening = {} {
+    for (final entry in openingPockets.entries) {
+      final method = entry.key.method;
+      opening[method] = (opening[method] ?? 0) + entry.value;
+    }
+  }
+
+  late final pocketFlows = {
+    for (final account in CashAccount.values)
+      account: PocketFlow(stats, account, openingPockets[account] ?? 0),
+  };
 
   late final total = BalanceFlow(stats, opening.values.fold(0.0, (sum, v) => sum + v));
   late final balances = {
     for (final method in PaymentMethodTx.values)
       if (method != PaymentMethodTx.bank ||
           (opening[method] ?? 0) != 0 ||
-          stats.activeTransactions.any((tx) => tx.paymentMethod == method))
+          stats.activeTransactions.any((tx) => tx.paymentMethod == method) ||
+          stats.transfers.any((t) => t.source.method == method || t.destination.method == method))
         method: BalanceFlow(stats, opening[method] ?? 0, method),
   };
   Map<PaymentMethodTx, double> get closing =>
@@ -332,19 +401,45 @@ class FinanceService {
     );
   }
 
-  static Future<FinancialReport> reportFor(PeriodStats stats) async {
+  static ({DateTime from, DateTime to}) previousMonthRange(DateTime end, DateTime today) {
+    final last = DateTime(end.year, end.month, 0);
+    final fullMonth = end.isBefore(today) && end.day == DateTime(end.year, end.month + 1, 0).day;
+    final from = DateTime(last.year, last.month);
+    final to = fullMonth || end.day >= last.day ? last : DateTime(last.year, last.month, end.day);
+    return (from: from, to: to);
+  }
+
+  static Future<PeriodStats> _previousMonth(DateTime end) async {
+    final range = previousMonthRange(end, todayBusinessDate());
+    // Perbandingan laba dan omzet tidak memerlukan riwayat pindah kas.
+    final (orders, transactions) = await (
+      OrderService.fetchByDateRange(range.from, range.to, status: OrderStatus.completed),
+      TransactionService.fetchByDateRange(range.from, range.to),
+    ).wait;
+    return PeriodStats(from: range.from, to: range.to, orders: orders, transactions: transactions);
+  }
+
+  static Future<FinancialReport> reportFor(PeriodStats stats, {bool compareMonth = false}) async {
     final from = stats.from;
     final previous = DateTime(from.year, from.month, from.day - 1);
-    final (before, after) = await (
+    final (before, after, comparison) = await (
       CashService.balances(previous),
       CashService.balances(stats.to),
+      compareMonth ? _previousMonth(stats.to) : Future<PeriodStats?>.value(),
     ).wait;
-    final balances = <PaymentMethodTx, double>{};
-    for (final entry in before.entries) {
-      final method = entry.key.method;
-      balances[method] = (balances[method] ?? 0) + entry.value;
+    final report = FinancialReport.fromPockets(
+      stats,
+      before,
+      pockets: after,
+      previousMonth: comparison,
+    );
+    if (stats.from == stats.to || compareMonth) {
+      for (final entry in report.pocketFlows.entries) {
+        if ((entry.value.closing - (after[entry.key] ?? 0)).abs() > 0.005) {
+          throw StateError('Saldo ${entry.key.label} berubah. Muat ulang laporan.');
+        }
+      }
     }
-    final report = FinancialReport(stats, balances, pockets: after);
     for (final method in PaymentMethodTx.values) {
       final actual = after.entries
           .where((e) => e.key.method == method)

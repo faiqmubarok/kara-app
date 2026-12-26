@@ -75,8 +75,11 @@ class PdfExportService {
     final period = drawer == null
         ? '${formatBusinessDateShort(stats.from)} – ${formatBusinessDateShort(stats.to)}'
         : formatBusinessDate(stats.from);
+    final running =
+        stats.to == getBusinessDate(data.exported) ||
+        stats.to.day < DateTime(stats.to.year, stats.to.month + 1, 0).day;
     final status = drawer == null
-        ? (stats.to == getBusinessDate(data.exported) ? 'Bulan berjalan' : 'Bulan lengkap')
+        ? (running ? 'Bulan berjalan' : 'Bulan lengkap')
         : (drawer.isToday ? 'Hari berjalan' : 'Harian');
     final document = pw.Document(
       title: '$title · $period',
@@ -90,8 +93,9 @@ class PdfExportService {
         maxPages: 200,
         header: (_) => reportHeader(logo, title, period, status),
         footer: (ctx) => reportFooter(ctx, period, formatDateTimeWib(data.exported)),
-        build: (_) =>
-            drawer == null ? monthlyReportPdf(data.report) : dailyReportPdf(data.report, drawer),
+        build: (_) => drawer == null
+            ? monthlyReportPdf(data.report, running: running)
+            : dailyReportPdf(data.report, drawer),
       ),
     );
     return document.save();

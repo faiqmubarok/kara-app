@@ -2,9 +2,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../helpers/thousand_separator_formatter.dart';
-import '../../helpers/date_helper.dart';
-import '../../models/order.dart';
 import '../finance_service.dart';
+import 'report_data.dart';
 
 const ink = PdfColor.fromInt(0xff1c1c1e);
 const muted = PdfColor.fromInt(0xff55585d);
@@ -71,39 +70,6 @@ pw.Widget reportFooter(pw.Context context, String period, String exported) => pw
   ),
 );
 
-pw.Widget metrics(List<(String, String)> values) => pw.Row(
-  children: [
-    for (final (index, (label, value)) in values.indexed) ...[
-      if (index > 0) pw.SizedBox(width: 5),
-      pw.Expanded(
-        child: pw.Container(
-          height: 54,
-          color: index == 0 ? ink : shaded,
-          padding: const pw.EdgeInsets.symmetric(horizontal: 10),
-          child: pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            mainAxisAlignment: pw.MainAxisAlignment.center,
-            children: [
-              pw.Text(
-                label.toUpperCase(),
-                style: style(8, bold: true, color: index == 0 ? PdfColors.white : muted),
-              ),
-              pw.SizedBox(height: 4),
-              pw.FittedBox(
-                fit: pw.BoxFit.scaleDown,
-                child: pw.Text(
-                  value,
-                  style: style(15, bold: true, color: index == 0 ? PdfColors.white : ink),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ],
-  ],
-);
-
 pw.Widget note(String text) => pw.Padding(
   padding: const pw.EdgeInsets.only(top: 6),
   child: pw.Text(text, style: style(9, color: muted)),
@@ -155,6 +121,8 @@ pw.Widget reportTable(
   List<List<Object>> rows, {
   List<double> widths = const [65, 35],
   int numericFrom = 1,
+  int? numericThrough,
+  double verticalPadding = 5,
   List<String>? total,
   String? empty,
 }) {
@@ -169,7 +137,9 @@ pw.Widget reportTable(
     pw.Widget content(int index, Object value) {
       if (value is pw.Widget) return value;
       final text = pw.Text(value.toString(), style: textStyle);
-      if (index < numericFrom || value == '') return text;
+      if (index < numericFrom || index > (numericThrough ?? headers.length) || value == '') {
+        return text;
+      }
       return pw.Align(
         alignment: pw.Alignment.centerRight,
         child: pw.FittedBox(fit: pw.BoxFit.scaleDown, child: text),
@@ -188,7 +158,7 @@ pw.Widget reportTable(
       children: [
         for (final (i, cell) in cells.indexed)
           pw.Padding(
-            padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+            padding: pw.EdgeInsets.symmetric(horizontal: 7, vertical: verticalPadding),
             child: content(i, cell),
           ),
       ],
@@ -210,159 +180,43 @@ pw.Widget reportTable(
   );
 }
 
-pw.Widget profitMetrics(PeriodStats stats) => metrics([
-  ('Omzet', money(stats.revenue)),
-  ('Laba kotor', money(stats.grossProfit)),
-  ('Beban operasional', money(stats.profit.operating)),
-  (stats.profit.estimated ? 'Laba bersih (estimasi)' : 'Laba bersih', money(stats.netProfit)),
-]);
-
-pw.Widget profitTable(PeriodStats stats, {bool monthly = false}) => reportTable(
-  ['Keterangan', 'Nilai'],
-  [
-    if (monthly) ...[
-      ['Pesanan selesai', stats.orderCount],
-      ['Item terjual', stats.itemsSold],
-      ['Rata-rata nilai pesanan', money(stats.averageOrder)],
-    ],
-    ['Penjualan sebelum diskon', money(stats.subtotal)],
-    ['Diskon dan promo', money(-stats.discount)],
-    ['Omzet setelah diskon', money(stats.revenue)],
-    ['HPP produk terjual', money(-stats.totalCost)],
-    [
-      'Laba kotor${stats.revenue > 0 ? ' · ${percent(stats.grossMargin)}' : ''}',
-      money(stats.grossProfit),
-    ],
-    ['Pendapatan lain di luar modal', money(stats.profit.otherIncome)],
-    ['Beban operasional', money(-stats.profit.operating)],
-    if (stats.profit.tax > 0) ['Pajak', money(-stats.profit.tax)],
-    if (stats.profit.pendingExpense > 0)
-      ['Pengeluaran belum berkategori', money(-stats.profit.pendingExpense)],
-  ],
-  total: [
-    stats.profit.estimated ? 'Laba bersih (estimasi)' : 'Laba bersih',
-    money(stats.netProfit),
-  ],
-);
-
-pw.Widget paymentsTable(PeriodStats stats, {bool monthly = false}) => reportTable(
-  ['Metode', 'Pesanan', 'Omzet', if (monthly) 'Kontribusi'],
-  [
-    for (final method in PaymentMethodType.values)
-      [
-        method == PaymentMethodType.cash ? 'Tunai' : 'QRIS / GoPay',
-        stats.countFor(method),
-        money(stats.sales(method)),
-        if (monthly) stats.revenue > 0 ? percent(stats.sales(method) / stats.revenue * 100) : '—',
-      ],
-  ],
-  widths: monthly ? [35, 15, 30, 20] : [45, 20, 35],
-  total: [
-    'Total',
-    '${stats.orderCount}',
-    money(stats.revenue),
-    if (monthly) stats.revenue > 0 ? '100%' : '—',
-  ],
-);
-
-pw.Widget productTable(PeriodStats stats, {bool monthly = false}) => reportTable(
-  ['Produk', 'Qty', 'Omzet', 'HPP', 'Laba kotor', if (monthly) 'Margin'],
-  [
-    for (final p in stats.salesByProduct)
-      for (final (i, name) in textChunks(p.name).indexed)
-        [
-          name,
-          i == 0 ? p.qty : '',
-          i == 0 ? money(p.omzet) : '',
-          i == 0 ? money(p.hpp) : '',
-          i == 0 ? money(p.profit) : '',
-          if (monthly)
-            i > 0
-                ? ''
-                : p.omzet > 0
-                ? percent(p.margin)
-                : '—',
-        ],
-  ],
-  widths: monthly ? [28, 7, 18, 18, 18, 11] : [33, 7, 20, 20, 20],
-  total: [
-    'Total',
-    '${stats.itemsSold}',
-    money(stats.revenue),
-    money(stats.totalCost),
-    money(stats.grossProfit),
-    if (monthly) stats.revenue > 0 ? percent(stats.grossMargin) : '—',
-  ],
-  empty: 'Belum ada produk terjual.',
-);
-
-pw.Widget balanceTable(FinancialReport report, {bool monthly = false}) {
-  final flows = [...report.balances.values, report.total];
-  List<String> line(String label, double Function(BalanceFlow flow) value) => [
+pw.Widget balanceTable(ReportData data) {
+  final report = data.report;
+  final total = report.total;
+  List<String> line(String label, double Function(PocketFlow) getValue, double? sum) => [
     label,
-    for (final flow in flows) money(value(flow)),
+    for (final account in data.accounts) money(getValue(report.pocketFlows[account]!)),
+    money(sum),
   ];
-
-  return reportTable(
-    ['Keterangan', for (final method in report.balances.keys) method.label, 'Total'],
-    [
-      if (monthly) line('Saldo awal', (f) => f.opening),
-      line('Penjualan', (f) => f.sales),
-      line('Pemasukan lain', (f) => f.income),
-      line('Pengeluaran', (f) => -f.expenses),
-      line('Penarikan owner', (f) => -f.withdrawals),
-      if (report.stats.transfers.isNotEmpty) line('Transfer neto', (f) => f.netTransfer),
-      if (monthly) line('Perubahan saldo', (f) => f.change),
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.start,
+    children: [
+      pw.Text('Posisi dan perubahan saldo', style: style(10, bold: true)),
+      pw.SizedBox(height: 6),
+      reportTable(
+        ['Komponen', for (final account in data.accounts) account.label, 'Total'],
+        [
+          line('Saldo awal', (f) => f.opening, total.opening),
+          line('Penjualan', (f) => f.sales, total.sales),
+          line('Pemasukan lain', (f) => f.income, total.income),
+          line('Pengeluaran', (f) => -f.expenses, -total.expenses),
+          line('Penarikan owner', (f) => -f.withdrawals, -total.withdrawals),
+          line('Pindah kas masuk', (f) => f.transferIn, null),
+          line('Pindah kas keluar', (f) => -f.transferOut, null),
+        ],
+        widths: [23, ...List.filled(data.accounts.length + 1, 77 / (data.accounts.length + 1))],
+        verticalPadding: 3.5,
+        total: line('Saldo akhir', (f) => f.closing, total.closing),
+      ),
+      pw.SizedBox(height: 9),
+      reportTable(
+        ['Tunai tercatat', 'Saldo digital', 'Total saldo usaha', 'Perubahan saldo'],
+        [
+          [money(data.cash), money(data.digital), money(total.closing), money(total.change)],
+        ],
+        widths: [25, 25, 25, 25],
+        numericFrom: 0,
+      ),
     ],
-    widths: [30, for (final _ in flows) 70 / flows.length],
-    total: monthly
-        ? line('Saldo akhir usaha', (f) => f.closing)
-        : line('Perubahan saldo', (f) => f.change),
   );
 }
-
-List<pw.Widget> cashDetails(FinancialReport report) => [
-  if (report.pockets.isNotEmpty)
-    ...section(
-      'Posisi akhir per kantong',
-      reportTable(
-        ['Kantong', 'Saldo'],
-        [
-          for (final e in report.pockets.entries) [e.key.label, money(e.value)],
-        ],
-        widths: [65, 35],
-      ),
-    ),
-  if (report.stats.withdrawalsByOwner.isNotEmpty)
-    ...section(
-      'Penarikan per owner',
-      reportTable(
-        ['Owner', 'Nominal'],
-        [
-          for (final e in report.stats.withdrawalsByOwner.entries) [e.key, money(e.value)],
-        ],
-        widths: [65, 35],
-      ),
-      split: true,
-    ),
-  if (report.stats.transfers.isNotEmpty)
-    ...section(
-      'Pindah Kas',
-      reportTable(
-        ['Tanggal', 'Keterangan', 'Oleh', 'Biaya admin', 'Nominal'],
-        [
-          for (final t in report.stats.transfers)
-            [
-              formatBusinessDateShort(t.businessDate),
-              t.label.replaceAll('→', 'ke'),
-              t.actor,
-              money(t.fee),
-              money(t.amount),
-            ],
-        ],
-        widths: [16, 27, 18, 19, 20],
-        numericFrom: 4,
-      ),
-      split: true,
-    ),
-];

@@ -92,7 +92,7 @@ class _TransactionsScreenState extends State<TransactionsScreen>
     setState(() => _exporting = true);
     try {
       final origin = Offset.zero & MediaQuery.sizeOf(context);
-      final report = await FinanceService.reportFor(stats);
+      final report = await FinanceService.reportFor(stats, compareMonth: true);
       await PdfExportService.export(report, shareOrigin: origin);
     } catch (_) {
       if (mounted) {

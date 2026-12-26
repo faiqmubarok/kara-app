@@ -78,8 +78,9 @@ class OrderService {
   }) async {
     final orderNumber = _generateOrderNumber();
 
-    // Build order items snapshot
-    final items = cartItems.map((ci) {
+    final discounts = promo?.allocateDiscount(cartItems, discountAmount);
+    final items = cartItems.indexed.map((entry) {
+      final (index, ci) = entry;
       // Harga jual saat ini
       double unitPrice = ci.product.price;
 
@@ -103,6 +104,7 @@ class OrderService {
         'quantity': ci.quantity,
         'unit_price': unitPrice,
         'subtotal': ci.subtotal,
+        'discount_amount': discounts?[index] ?? 0,
         'variant_ids': ci.selectedVariants.map((key, v) => MapEntry(key, v.id)),
         'addons': [
           for (final a in ci.selectedAddOns) {'id': a.addOn.id, 'quantity': a.quantity},

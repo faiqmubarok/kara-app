@@ -104,6 +104,27 @@ class Promo {
     }).toList();
   }
 
+  /// Bulatkan secara kumulatif supaya jumlah potongan tepat sampai rupiah terakhir.
+  List<double> allocateDiscount(List<CartItem> items, double discount) {
+    final eligible = eligibleItems(items);
+    final base = eligible.fold(0.0, (sum, item) => sum + item.subtotal);
+    final selected = eligible.toSet();
+    if (discount < 0 || discount > base) {
+      throw StateError('Diskon tidak sesuai dengan produk yang mendapat promo.');
+    }
+    if (discount == 0) return List.filled(items.length, 0.0);
+    var cumulative = 0.0;
+    var allocated = 0.0;
+    return items.map((item) {
+      if (!selected.contains(item)) return 0.0;
+      cumulative += item.subtotal;
+      final throughItem = (discount * cumulative / base).roundToDouble();
+      final amount = throughItem - allocated;
+      allocated = throughItem;
+      return amount;
+    }).toList();
+  }
+
   bool _combinationMet(List<CartItem> cartItems) {
     if (!scope.requireAllProducts || scope.productIds.isEmpty) return true;
     final cartProductIds = cartItems.map((e) => e.product.id).toSet();

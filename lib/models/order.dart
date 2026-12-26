@@ -59,7 +59,8 @@ class OrderItem {
   final int quantity;
   final double unitPrice; // harga jual saat transaksi
   final double unitCost; // harga modal saat transaksi
-  final double subtotal; // unitPrice × quantity
+  final double subtotal; // harga varian × jumlah, ditambah seluruh add-on
+  final double? discountAmount; // null untuk pesanan sebelum diskon per item
   final double costTotal; // unitCost × quantity
 
   const OrderItem({
@@ -71,6 +72,7 @@ class OrderItem {
     required this.unitPrice,
     required this.unitCost,
     required this.subtotal,
+    this.discountAmount,
     required this.costTotal,
   });
 
@@ -83,6 +85,7 @@ class OrderItem {
     unitPrice: (j['unit_price'] as num).toDouble(),
     unitCost: (j['unit_cost'] as num?)?.toDouble() ?? 0,
     subtotal: (j['subtotal'] as num).toDouble(),
+    discountAmount: (j['discount_amount'] as num?)?.toDouble(),
     costTotal: (j['cost_total'] as num?)?.toDouble() ?? 0,
   );
 
@@ -95,6 +98,7 @@ class OrderItem {
     'unit_price': unitPrice,
     'unit_cost': unitCost,
     'subtotal': subtotal,
+    if (discountAmount != null) 'discount_amount': discountAmount,
     'cost_total': costTotal,
   };
 }
@@ -157,6 +161,16 @@ class Order {
 
   /// Gross profit order ini
   double get grossProfit => total - totalCost;
+
+  bool get hasItemDiscounts {
+    var net = 0.0;
+    for (final item in items) {
+      final discount = item.discountAmount;
+      if (discount == null || discount < 0 || discount > item.subtotal) return false;
+      net += item.subtotal - discount;
+    }
+    return (net - total).abs() < 0.005;
+  }
 
   factory Order.fromJson(Map<String, dynamic> j) => Order(
     id: j['id'] as String,

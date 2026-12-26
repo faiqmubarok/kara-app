@@ -4,9 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kara_app/helpers/date_helper.dart';
+import 'package:kara_app/models/cart_item.dart';
 import 'package:kara_app/models/order.dart';
+import 'package:kara_app/models/product.dart';
+import 'package:kara_app/models/promo.dart';
 import 'package:kara_app/models/transaction.dart';
 import 'package:kara_app/services/finance_service.dart';
+import 'package:kara_app/services/order_service.dart';
+import 'package:kara_app/services/reports/daily_report_data.dart';
 import 'package:kara_app/services/transaction_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -96,6 +101,85 @@ void main() {
     expect(report.byDay.last.total.closing, report.total.closing);
     expect(stats.salesByProduct.map((p) => p.omzet).reduce((a, b) => a + b), 25000);
     expect(stats.salesByProduct.map((p) => p.profit).reduce((a, b) => a + b), 13000);
+    final legacy = DailyReportData(report);
+    expect(legacy.estimatedDiscount, isTrue);
+    expect(legacy.products.map((p) => p.discount), [1667, 1666, 1667]);
+    expect(legacy.expenses, hasLength(3));
+    expect(legacy.largestExpense?.amount, 2000000);
+  });
+
+  test('Checkout menyimpan pembulatan promo hanya pada produk dan kategori yang sesuai', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final items = [
+      for (final id in ['latte', 'teh', 'kopi'])
+        CartItem(
+          quantity: 1,
+          product: Product(
+            id: id,
+            name: id,
+            description: '',
+            price: 10000,
+            categoryId: id == 'kopi' ? 'coffee' : null,
+          ),
+          selectedAddOns: [
+            if (id == 'latte')
+              SelectedAddOn(
+                addOn: AddOn(id: 'milk', name: 'Susu', price: 5000),
+              ),
+          ],
+        ),
+    ];
+    final promo = Promo(
+      id: 'p',
+      name: 'Hemat',
+      discountType: PromoDiscountType.fixed,
+      discountValue: 5001,
+      scope: const PromoScope(productIds: ['latte'], categoryIds: ['coffee']),
+    );
+    final discount = promo.calculate(items, 35000);
+    await Supabase.initialize(
+      url: 'https://test.invalid',
+      publishableKey: 'sb_publishable_test',
+      authOptions: FlutterAuthClientOptions(
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUri: false,
+        pkceAsyncStorage: _Storage(),
+      ),
+      httpClient: MockClient((request) async {
+        expect(request.url.pathSegments.last, 'create_pos_order');
+        final payload = jsonDecode(request.body)['p_order'] as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            ...payload,
+            'id': 'saved',
+            'status': 'completed',
+            'created_at': stamp.toIso8601String(),
+          }),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(() => Supabase.instance.dispose());
+    final saved = await OrderService.createOrder(
+      cartItems: items,
+      subtotal: 35000,
+      discountAmount: discount,
+      total: 35000 - discount,
+      paymentMethod: PaymentMethodType.qris,
+      promo: promo,
+    );
+    expect(saved.items.map((item) => item.discountAmount), [3001, 0, 2000]);
+    promo.scope = const PromoScope();
+    final period = PeriodStats(from: day, to: day, orders: [saved], transactions: []);
+    final data = DailyReportData(FinancialReport.fromPockets(period, {}));
+    expect(data.estimatedDiscount, isFalse);
+    expect(data.products.first.extras, 5000);
+    expect(data.products.map((p) => p.revenue), [11999, 10000, 8000]);
+    expect(period.revenue, 29999);
+    expect(period.profit.missingCost, isTrue);
   });
 
   test('Pengeluaran tanpa modal boleh minus, saldo lama bank tetap dibawa di bulan kosong', () {
@@ -141,6 +225,23 @@ void main() {
     expect(stats.profit.estimated, isTrue);
     expect(stats.profit.pendingCount, 5);
     expect(stats.netProfit, 13000 - 2052000);
+  });
+
+  test('Pembanding memakai bulan penuh setelah tutup dan tanggal setara saat berjalan', () {
+    final endOfApril = DateTime(2026, 4, 30);
+    expect(FinanceService.previousMonthRange(endOfApril, DateTime(2026, 5)), (
+      from: DateTime(2026, 3),
+      to: DateTime(2026, 3, 31),
+    ));
+    expect(FinanceService.previousMonthRange(endOfApril, endOfApril).to, DateTime(2026, 3, 30));
+
+    final january = DateTime(2026, 1, 7);
+    expect(FinanceService.previousMonthRange(january, january), (
+      from: DateTime(2025, 12),
+      to: DateTime(2025, 12, 7),
+    ));
+    final march = DateTime(2024, 3, 30);
+    expect(FinanceService.previousMonthRange(march, march).to, DateTime(2024, 2, 29));
   });
 
   test('Arus mingguan mencakup minggu kosong, akhir periode pendek, dan hari tanpa penjualan', () {
