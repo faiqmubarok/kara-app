@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../helpers/date_helper.dart';
+import '../../../models/cash.dart';
 import '../../../models/order.dart';
 import '../../../models/timeline_entry.dart';
 import '../../../models/transaction.dart';
@@ -130,6 +131,31 @@ class TransactionDaySection extends StatelessWidget {
   }
 }
 
+class TransactionAttention extends StatelessWidget {
+  final AppTransaction tx;
+  const TransactionAttention(this.tx, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (tx.isCancelled || tx.type == TransactionType.ownerWithdrawal || tx.feeFor != null) {
+      return const SizedBox.shrink();
+    }
+    final labels = [
+      if (tx.type == TransactionType.expense && tx.reviewStatus != 'verified') tx.reviewLabel,
+      if (tx.classification == null) 'Belum berkategori',
+    ];
+    if (labels.isEmpty) return const SizedBox.shrink();
+    return Text(
+      labels.join(' • '),
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: AppColors.warningText,
+      ),
+    );
+  }
+}
+
 class TransactionEntryTile extends StatelessWidget {
   final TimelineEntry entry;
   final VoidCallback onTap;
@@ -139,18 +165,20 @@ class TransactionEntryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => switch (entry) {
     TransferEntry(:final transfer) => EntryCard(
+      compact: true,
       onTap: onTap,
       cancelled: false,
       icon: Icons.swap_horiz,
       iconColor: AppColors.primary,
       iconBg: AppColors.background,
       title: transfer.label,
-      subtitle: '${formatTimeWib(transfer.createdAt)} • ${transfer.actor}',
+      subtitle: formatTimeWib(transfer.createdAt),
       amount: reportIdr(transfer.amount),
       methodIcon: Icons.swap_horiz,
       methodLabel: entry.paymentMethodLabel,
     ),
     OrderEntry(:final order) => EntryCard(
+      compact: true,
       onTap: onTap,
       cancelled: order.status == OrderStatus.cancelled,
       icon: Icons.receipt_long_outlined,
@@ -164,25 +192,20 @@ class TransactionEntryTile extends StatelessWidget {
       methodLabel: order.paymentMethod.uiLabel,
     ),
     TransactionEntry(:final tx) => EntryCard(
+      compact: true,
       onTap: onTap,
       cancelled: tx.isCancelled,
       icon: tx.type.icon,
       iconColor: tx.type.color,
       iconBg: tx.type.bgColor,
       title: tx.description,
-      subtitle:
-          '${formatTimeWib(tx.createdAt)}  •  ${tx.type.label}${tx.actor == null ? '' : ' · ${tx.creator}'}',
+      subtitle: '${formatTimeWib(tx.createdAt)} • ${tx.type.label}',
       amount: reportIdr(tx.signedAmount, signed: true),
       methodIcon: tx.paymentMethod.uiIcon,
-      methodLabel: tx.paymentMethod.uiLabel,
-      badge: tx.isCancelled || tx.type == TransactionType.ownerWithdrawal
-          ? null
-          : Text(
-              tx.reviewStatus != null && tx.reviewStatus != 'verified'
-                  ? tx.reviewLabel
-                  : tx.classification?.label ?? 'Belum berkategori',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-            ),
+      methodLabel: tx.paymentMethod == PaymentMethodTx.bank
+          ? tx.paymentMethod.uiLabel
+          : CashAccount.forTransaction(tx).label,
+      badge: tx.isCancelled ? null : TransactionAttention(tx),
     ),
   };
 }
@@ -245,6 +268,7 @@ class EntryListSkeleton extends StatelessWidget {
 }
 
 class EntryCard extends StatelessWidget {
+  final bool compact;
   final VoidCallback? onTap;
   final bool cancelled;
   final IconData icon;
@@ -261,6 +285,7 @@ class EntryCard extends StatelessWidget {
 
   const EntryCard({
     super.key,
+    this.compact = false,
     this.reference,
     this.badge,
     this.actions,
@@ -281,7 +306,7 @@ class EntryCard extends StatelessWidget {
     final strike = cancelled ? TextDecoration.lineThrough : null;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: EdgeInsets.only(bottom: compact ? 6 : 10),
       decoration: BoxDecoration(
         color: AppColors.card,
         borderRadius: BorderRadius.circular(16),
@@ -296,12 +321,14 @@ class EntryCard extends StatelessWidget {
               onTap: onTap,
               borderRadius: BorderRadius.circular(16),
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: compact
+                    ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+                    : const EdgeInsets.all(14),
                 child: Row(
                   children: [
                     Container(
-                      width: 44,
-                      height: 44,
+                      width: compact ? 36 : 44,
+                      height: compact ? 36 : 44,
                       decoration: BoxDecoration(
                         color: cancelled ? AppColors.dangerSoft : iconBg,
                         borderRadius: BorderRadius.circular(12),
@@ -379,12 +406,14 @@ class EntryCard extends StatelessWidget {
                                   ),
                                 ],
                               ),
-                              if (badge != null)
+                              if (badge != null && !compact)
                                 badge!
                               else if (cancelled)
                                 const OrderStatusBadge(OrderStatus.cancelled),
                             ],
                           ),
+                          if (compact && badge != null)
+                            Align(alignment: Alignment.centerLeft, child: badge!),
                         ],
                       ),
                     ),

@@ -142,6 +142,29 @@ class ReportInfoRow extends StatelessWidget {
   }
 }
 
+class ReportDetails extends StatelessWidget {
+  final String title;
+  final List<Widget> children;
+  final IconData? icon;
+
+  const ReportDetails(this.title, {super.key, this.icon, required this.children});
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+    expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
+        ? AnimationStyle.noAnimation
+        : null,
+    tilePadding: EdgeInsets.zero,
+    shape: const Border(),
+    collapsedShape: const Border(),
+    minTileHeight: 48,
+    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+    leading: icon == null ? null : Icon(icon, size: 20),
+    title: Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+    children: children,
+  );
+}
+
 class ProfitNotice extends StatelessWidget {
   final String note;
   const ProfitNotice(this.note, {super.key});

@@ -32,6 +32,7 @@ class TransactionDetailModal extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final type = tx.type;
+    final account = CashAccount.forTransaction(tx);
     return AppSheetFrame(
       title: type.label,
       leading: Container(
@@ -79,21 +80,15 @@ class TransactionDetailModal extends StatelessWidget {
               ),
             ],
             const Divider(height: 24),
-            ReportInfoRow(
-              'Kantong',
-              CashAccount.forTransaction(tx).label,
-              icon: Icons.account_balance_wallet_outlined,
-            ),
-            ReportInfoRow(
-              'Metode pembayaran',
-              tx.paymentMethod.uiLabel,
-              icon: tx.paymentMethod.uiIcon,
-            ),
+            ReportInfoRow('Kantong', switch (account) {
+              CashAccount.bank => tx.paymentMethod.uiLabel,
+              CashAccount.gopay => '${account.label} (QRIS)',
+              _ => account.label,
+            }, icon: tx.paymentMethod.uiIcon),
             if (!DateUtils.isSameDay(tx.transactionDate, tx.businessDate))
               ReportInfoRow('Tanggal transaksi', formatBusinessDateShort(tx.transactionDate)),
             ReportInfoRow('Tanggal bisnis', formatBusinessDateShort(tx.businessDate)),
-            ReportInfoRow('Dicatat pada', formatDateTimeWib(tx.createdAt)),
-            ReportInfoRow('Oleh', tx.creator),
+            ReportInfoRow('Dicatat oleh ${tx.creator}', '${formatDateTimeWib(tx.createdAt)} WIB'),
             if (tx.type == TransactionType.expense && tx.feeFor == null)
               ExpenseReview(tx: tx, cashier: cashier, onChanged: onCancelled),
             if (tx.feeFor != null) ReportInfoRow('Kategori', CashCategory.fee.label),
@@ -110,11 +105,13 @@ class TransactionDetailModal extends StatelessWidget {
         ),
       ),
       footer: tx.isActive && !cashier && tx.feeFor == null
-          ? AppButton(
-              label: 'Batalkan Transaksi',
-              variant: AppButtonVariant.danger,
-              size: AppButtonSize.md,
+          ? TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.dangerText,
+                minimumSize: const Size.fromHeight(48),
+              ),
               onPressed: () => _confirmCancel(context),
+              child: const Text('Batalkan Transaksi'),
             )
           : AppButton(
               label: 'Tutup',

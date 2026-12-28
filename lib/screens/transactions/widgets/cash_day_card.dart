@@ -7,6 +7,7 @@ import '../../../models/cash_statement.dart';
 import '../../../models/transaction.dart';
 import '../../../theme/app_theme.dart';
 import 'report_section_card.dart';
+import 'transaction_entry_tile.dart';
 
 class CashDayCard extends StatelessWidget {
   final CashDay day;
@@ -52,13 +53,13 @@ class CashDayCard extends StatelessWidget {
         movement.account.label,
       '${formatTimeWib(movement.createdAt)} WIB',
       if (tx?.type == TransactionType.ownerWithdrawal) tx!.creator,
-      if (tx?.type == TransactionType.expense && tx!.feeFor == null) tx.reviewLabel,
     ];
     return _StatementRow(
       title: movement.description,
       subtitle: details.join(' · '),
       amount: neutral ? movement.amount.abs() : movement.effect(filter),
       neutral: neutral,
+      attention: tx == null ? null : TransactionAttention(tx),
       onTap: tx == null ? null : () => onTransaction(tx),
     );
   }
@@ -69,6 +70,7 @@ class _StatementRow extends StatelessWidget {
   final double amount;
   final bool neutral;
   final VoidCallback? onTap;
+  final Widget? attention;
 
   const _StatementRow({
     required this.title,
@@ -76,6 +78,7 @@ class _StatementRow extends StatelessWidget {
     required this.amount,
     this.neutral = false,
     this.onTap,
+    this.attention,
   });
 
   @override
@@ -120,6 +123,7 @@ class _StatementRow extends StatelessWidget {
                 const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.primaryLight),
             ],
           ),
+          ?attention,
         ],
       ),
     );

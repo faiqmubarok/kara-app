@@ -100,32 +100,14 @@ class _ExpenseReviewState extends State<ExpenseReview> {
                 icon: Icons.receipt_long_outlined,
               );
             }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Tambah foto nota',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                ),
-                ReceiptActions(onPick: attach),
-              ],
-            );
+            return ReceiptActions(onPick: attach);
           }
           if (data.url == null) return const Text('Foto nota kedaluwarsa dan dihapus otomatis.');
           return Column(
             children: [
               ReportInfoRow('Nota disimpan hingga', '${formatDateTimeWib(data.expires)} WIB'),
               const SizedBox(height: 8),
-              InteractiveViewer(
-                maxScale: 6,
-                child: Image.network(
-                  data.url!,
-                  semanticLabel: 'Nota ${tx.description}',
-                  height: 280,
-                  errorBuilder: (_, _, _) =>
-                      TextButton(onPressed: refresh, child: const Text('Muat ulang foto')),
-                ),
-              ),
+              ReceiptPreview(NetworkImage(data.url!), onRetry: refresh),
             ],
           );
         },

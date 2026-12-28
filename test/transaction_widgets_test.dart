@@ -4,6 +4,8 @@ import 'package:kara_app/helpers/thousand_separator_formatter.dart';
 import 'package:kara_app/models/timeline_entry.dart';
 import 'package:kara_app/models/transaction.dart';
 import 'package:kara_app/models/cash.dart';
+import 'package:kara_app/screens/transactions/widgets/financial_report_sections.dart';
+import 'package:kara_app/services/finance_service.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_detail_modal.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_entry_tile.dart';
 import 'package:kara_app/screens/transactions/widgets/transaction_fab.dart';
@@ -11,6 +13,34 @@ import 'package:kara_app/screens/transactions/widgets/transaction_input_sheet.da
 import 'package:kara_app/widgets/app_sheet_frame.dart';
 
 void main() {
+  testWidgets('Peringkat qty tidak mengubah urutan omzet dan detail bisa dibuka', (tester) async {
+    final products = [
+      for (var i = 1; i <= 4; i++)
+        ProductSalesSummary(name: 'Kopi $i', qty: i, omzet: 100000 - i * 1000, hpp: 10000),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: ProductSalesSection(products: products)),
+        ),
+      ),
+    );
+    expect(products.first.name, 'Kopi 1');
+    expect(find.text('Kopi 1'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Kopi 4')).dy,
+      lessThan(tester.getTopLeft(find.text('Kopi 3')).dy),
+    );
+    expect(find.text('4 terjual'), findsOneWidget);
+    expect(find.text('Rp 96.000'), findsOneWidget);
+    await tester.tap(find.text('Kopi 4'));
+    await tester.pumpAndSettle();
+    expect(find.text('HPP Rp 10.000'), findsOneWidget);
+    await tester.tap(find.textContaining('Lihat semua'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kopi 1'), findsOneWidget);
+  });
+
   testWidgets('Pilihan transaksi tetap terjangkau saat rotasi dan teks diperbesar', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(375, 667);

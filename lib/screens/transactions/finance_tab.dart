@@ -63,7 +63,6 @@ class _FinanceTabState extends State<FinanceTab> {
         )
       else ...[
         _StatsCard(stats: stats),
-        ..._breakdown(stats),
         if (widget.loadingPosition && position == null)
           const ReportSkeleton('Memuat posisi uang', sections: 1)
         else if (position == null)
@@ -72,6 +71,7 @@ class _FinanceTabState extends State<FinanceTab> {
           )
         else
           _PositionCard(position: position, month: stats.from, onRefresh: widget.onRefresh),
+        ..._breakdown(stats),
       ],
     ];
 
@@ -98,17 +98,6 @@ class _FinanceTabState extends State<FinanceTab> {
           showFlow: _showFlow,
           onChanged: (value) => setState(() => _showFlow = value),
         ),
-      if (stats.withdrawalsByOwner.isNotEmpty)
-        ReportSectionCard(
-          title: 'Penarikan per Owner',
-          icon: Icons.account_balance_wallet_outlined,
-          child: Column(
-            children: [
-              for (final e in stats.withdrawalsByOwner.entries)
-                ReportInfoRow(e.key, reportIdr(e.value)),
-            ],
-          ),
-        ),
       if (products.isNotEmpty) ProductSalesSection(products: products),
       ReportSectionCard(
         icon: Icons.arrow_upward_rounded,
@@ -124,20 +113,21 @@ class _FinanceTabState extends State<FinanceTab> {
                 ),
               ),
             for (final (i, ex)
-                in expenses.take(_showAllExpenses ? expenses.length : 5).indexed) ...[
-              if (i > 0) const Divider(height: 24),
+                in expenses.take(_showAllExpenses ? expenses.length : 3).indexed) ...[
+              if (i > 0) const Divider(height: 8),
               RankedReportRow(
+                key: ValueKey(ex.description),
                 rank: i + 1,
                 title: ex.description,
                 amount: reportIdr(ex.total),
                 color: AppColors.dangerText,
                 details: [
-                  '${ex.count}×',
+                  '${ex.count} transaksi',
                   if (total > 0) '${(ex.total / total * 100).toStringAsFixed(1)}% dari total',
                 ],
               ),
             ],
-            if (expenses.length > 5) ...[
+            if (expenses.length > 3) ...[
               const Divider(height: 16),
               ReportListToggle(
                 expanded: _showAllExpenses,
@@ -169,7 +159,7 @@ class _StatsCard extends StatelessWidget {
       child: Column(
         children: [
           _MetricGrid([
-            _Metric('Omzet', stats.revenue, '${stats.orderCount} transaksi'),
+            _Metric('Omzet Bersih', stats.revenue, '${stats.orderCount} pesanan selesai'),
             _Metric('Laba Kotor', stats.grossProfit, margin(stats.grossMargin)),
             _Metric(
               'Beban Operasional',
@@ -185,20 +175,31 @@ class _StatsCard extends StatelessWidget {
             ),
           ]),
           if (profit.estimated) ProfitNotice(profit.note),
-          const Divider(height: 24),
-          ReportInfoRow('HPP terjual', reportIdr(stats.totalCost)),
-          ReportInfoRow('Item terjual', '${stats.itemsSold} item'),
-          ReportInfoRow('Pendapatan lain', reportIdr(profit.otherIncome)),
-          if (profit.tax > 0) ReportInfoRow('Pajak', reportIdr(profit.tax)),
-          if (profit.pendingIncome > 0)
-            ReportInfoRow('Pemasukan tanpa kategori', reportIdr(profit.pendingIncome)),
-          if (profit.pendingExpense > 0)
-            ReportInfoRow('Pengeluaran tanpa kategori', reportIdr(profit.pendingExpense)),
-          if (profit.capital > 0) ReportInfoRow('Tambahan modal', reportIdr(profit.capital)),
-          if (profit.materials > 0)
-            ReportInfoRow('Belanja bahan baku', reportIdr(profit.materials)),
-          if (profit.assets > 0) ReportInfoRow('Pembelian aset', reportIdr(profit.assets)),
-          ReportInfoRow('Penarikan owner', reportIdr(flow.withdrawals)),
+          const Divider(height: 20),
+          ReportDetails(
+            'Rincian Keuangan',
+            key: PageStorageKey(stats.from),
+            children: [
+              ReportInfoRow('HPP terjual', reportIdr(stats.totalCost)),
+              ReportInfoRow('Item terjual', '${stats.itemsSold} item'),
+              ReportInfoRow('Pendapatan lain', reportIdr(profit.otherIncome)),
+              if (profit.tax > 0) ReportInfoRow('Pajak', reportIdr(profit.tax)),
+              if (profit.pendingIncome > 0)
+                ReportInfoRow('Pemasukan tanpa kategori', reportIdr(profit.pendingIncome)),
+              if (profit.pendingExpense > 0)
+                ReportInfoRow('Pengeluaran tanpa kategori', reportIdr(profit.pendingExpense)),
+              if (profit.capital > 0) ReportInfoRow('Tambahan modal', reportIdr(profit.capital)),
+              if (profit.materials > 0)
+                ReportInfoRow('Belanja bahan baku', reportIdr(profit.materials)),
+              if (profit.assets > 0) ReportInfoRow('Pembelian aset', reportIdr(profit.assets)),
+              ReportInfoRow('Penarikan owner', reportIdr(flow.withdrawals)),
+              for (final e in stats.withdrawalsByOwner.entries)
+                Padding(
+                  padding: const EdgeInsets.only(left: 16),
+                  child: ReportInfoRow(e.key, reportIdr(e.value)),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -267,7 +268,7 @@ class _WeeklySection extends StatelessWidget {
       for (final w in weeks)
         if (showFlow) ...[w.flow.incoming, w.flow.outgoing] else w.flow.sales,
     ].fold(0.0, (a, b) => a > b ? a : b);
-    final total = showFlow ? stats.flow.change : stats.flow.sales;
+    final total = stats.flow.change;
     return ReportSectionCard(
       icon: Icons.calendar_month_outlined,
       title: 'Performa Mingguan',
@@ -282,13 +283,15 @@ class _WeeklySection extends StatelessWidget {
             selectedIndex: showFlow ? 1 : 0,
             onChanged: (i) => onChanged(i == 1),
           ),
-          const SizedBox(height: 12),
-          ReportInfoRow(
-            showFlow ? 'Arus kas bersih' : 'Total penjualan',
-            reportIdr(total, signed: showFlow && total != 0),
-            highlight: true,
-            color: total < 0 ? AppColors.dangerText : null,
-          ),
+          if (showFlow) ...[
+            const SizedBox(height: 12),
+            ReportInfoRow(
+              'Arus kas bersih',
+              reportIdr(total, signed: total != 0),
+              highlight: true,
+              color: total < 0 ? AppColors.dangerText : null,
+            ),
+          ],
           for (final (i, week) in weeks.indexed) ...[
             if (i == 0 || showFlow) const Divider(height: 24) else const SizedBox(height: 16),
             _WeekRow(week: week, showFlow: showFlow, peak: peak),
@@ -420,7 +423,7 @@ class _PositionCard extends StatelessWidget {
     return ReportSectionCard(
       icon: Icons.account_balance_wallet_outlined,
       title: 'Posisi Uang Saat Ini',
-      subtitle: 'Dihitung dari seluruh transaksi, di luar filter periode.',
+      subtitle: 'Saldo terkini semua kantong, terlepas dari bulan yang dipilih.',
       child: Column(
         children: [
           for (final a in CashAccount.values)

@@ -423,19 +423,23 @@ void main() {
     expect(find.text('Detail Pesanan'), findsNothing);
     expect(find.text('Beban Operasional'), findsOneWidget);
     expect(find.text('Laba Bersih'), findsOneWidget);
+    expect(find.text('HPP terjual'), findsNothing);
+    await tap(tester, 'Rincian Keuangan');
+    expect(find.text('HPP terjual'), findsOneWidget);
+    await tap(tester, 'Rincian Keuangan');
+    await scrollTo(tester, 'Posisi Uang Saat Ini');
+    expect(find.text('Posisi Uang Saat Ini'), findsOneWidget);
     await scrollTo(tester, 'Pengeluaran Terbesar');
     expect(find.text('Pengeluaran Terbesar'), findsOneWidget);
     expect(find.text('Belanja susu'), findsOneWidget);
-    await scrollTo(tester, 'Posisi Uang Saat Ini');
-    expect(find.text('Posisi Uang Saat Ini'), findsOneWidget);
     expect(jsonDecode(requests.last.body)['p_date'], date);
     await tap(tester, monthLabel(lastMonth.year, lastMonth.month));
     await tap(tester, 'Kembali ke bulan ini');
-    await scrollTo(tester, 'Belum ada pengeluaran');
-    expect(find.text('Belum ada pengeluaran'), findsOneWidget);
     await scrollTo(tester, 'Total uang');
     expect(find.text('Rekapitulasi Saldo'), findsNothing);
     expect(find.text('-Rp 45.000'), findsWidgets);
+    await scrollTo(tester, 'Belum ada pengeluaran');
+    expect(find.text('Belum ada pengeluaran'), findsOneWidget);
     await tap(tester, 'Transaksi');
     expect(find.text('Belum ada transaksi bulan ini'), findsOneWidget);
   });
@@ -464,18 +468,23 @@ void main() {
 
   testWidgets('Laporan harian ringkas, riwayat saldo hanya diperlukan saat ekspor', (tester) async {
     ownerHistory = true;
-    await screen(tester, const TransactionsScreen(), scale: 1);
+    await screen(tester, const TransactionsScreen(), scale: 1.4);
     await tap(tester, 'Lihat ${monthLabel(lastMonth.year, lastMonth.month)}');
     requests.clear();
     await tap(tester, 'Laporan');
-    expect(find.text('Laba Kotor Harian'), findsOneWidget);
-    expect(find.text('Rincian Laba'), findsOneWidget);
-    await scrollTo(tester, 'Penjualan per Metode Pembayaran');
-    expect(find.text('Penjualan per Metode Pembayaran'), findsOneWidget);
-    await scrollTo(tester, 'Saldo QRIS Harian');
-    expect(find.text('Saldo QRIS Harian'), findsOneWidget);
-    await scrollTo(tester, 'Ekspor PDF');
-    expect(find.text('Ekspor PDF'), findsOneWidget);
+    expect(find.text('Laba Kotor'), findsOneWidget);
+    expect(find.text('Omzet Bersih'), findsOneWidget);
+    expect(find.text('QRIS ke GoPay'), findsOneWidget);
+    expect(find.text('Saldo QRIS Harian'), findsNothing);
+    expect(find.text('Ekspor PDF').hitTestable(), findsOneWidget);
+    expect(find.text('Modal bahan (HPP)'), findsNothing);
+    await scrollTo(tester, 'Rincian Laba');
+    await tap(tester, 'Rincian Laba');
+    await scrollTo(tester, 'Modal bahan (HPP)');
+    expect(find.text('Ekspor PDF').hitTestable(), findsOneWidget);
+    tester.view.physicalSize = const Size(568, 320);
+    await tester.pumpAndSettle();
+    expect(find.text('Ekspor PDF').hitTestable(), findsOneWidget);
     expect(find.text('Ekspor Excel'), findsNothing);
     expect(find.text('Tutup Kas'), findsNothing);
     expect(find.text('Rekapitulasi Saldo'), findsNothing);
@@ -617,6 +626,7 @@ void main() {
     expect(find.text('Semua'), findsNothing);
     expect(find.text('Pindah Kas'), findsNothing);
     expect(find.text('Rp 850.000'), findsWidgets);
+    expect(find.text('Saldo akhir periode'), findsNothing);
     expect(find.text('+Rp 800.000'), findsWidgets);
     expect(find.text('-Rp 50.000'), findsWidgets);
     await scrollTo(tester, 'Penjualan Tunai');
@@ -641,6 +651,7 @@ void main() {
     }
     await tap(tester, monthLabel(lastMonth.year, lastMonth.month).substring(0, 3));
     expect(find.text('Rp 850.000'), findsOneWidget);
+    expect(find.text('Saldo akhir periode'), findsOneWidget);
     expect(find.text('Rp 100.000'), findsOneWidget);
     expect(find.text('Penjualan Tunai'), findsNothing);
   });

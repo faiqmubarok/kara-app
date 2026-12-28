@@ -105,25 +105,18 @@ class _Report extends StatelessWidget {
             ReportInfoRow('Diproses', '${data.processing}'),
             ReportInfoRow('Selesai', '${data.completed}'),
             ReportInfoRow('Dibatalkan', '${data.cancelled}'),
-            if (data.processing > 0)
-              const Text(
-                'Pembayaran pesanan yang masih diproses belum masuk total penjualan.',
-                style: TextStyle(color: AppColors.warningText),
-              ),
           ],
         ),
       ),
       CashSummaryCard(title: 'Uang di laci', summary: data),
       if (data.products.isNotEmpty)
         ReportSectionCard(
-          title: 'Produk terjual',
-          icon: Icons.shopping_bag_outlined,
-          child: Column(
+          child: ReportDetails(
+            'Produk terjual (${data.itemsSold} item)',
+            icon: Icons.shopping_bag_outlined,
             children: [
               for (final product in data.products)
                 ReportInfoRow(product.name, '${product.quantity}×'),
-              const Divider(height: 20),
-              ReportInfoRow('Total item', '${data.itemsSold}', highlight: true),
             ],
           ),
         ),

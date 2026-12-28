@@ -225,8 +225,7 @@ class TransferDetails extends StatelessWidget {
         children: [
           ReportInfoRow('Nominal', reportIdr(t.amount), highlight: true),
           if (t.fee > 0) ReportInfoRow('Biaya admin', reportIdr(t.fee)),
-          ReportInfoRow('Oleh', t.actor),
-          ReportInfoRow('Dicatat', formatDateTimeWib(t.createdAt)),
+          ReportInfoRow('Dicatat oleh ${t.actor}', '${formatDateTimeWib(t.createdAt)} WIB'),
           if (t.notes != null) ReportInfoRow('Catatan', t.notes!),
         ],
       ),

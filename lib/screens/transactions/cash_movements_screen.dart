@@ -230,8 +230,11 @@ class _CashMovementsScreenState extends State<CashMovementsScreen> with Business
                 color: AppColors.successText,
               ),
               ReportInfoRow('Total keluar', reportIdr(-data.outgoing), color: AppColors.dangerText),
-              const Divider(height: 20),
-              ReportInfoRow('Saldo akhir periode', reportIdr(data.closing), highlight: true),
+              if (!DateUtils.isSameMonth(month, todayBusinessDate()) ||
+                  (data.closing - data.balance).abs() > 0.005) ...[
+                const Divider(height: 20),
+                ReportInfoRow('Saldo akhir periode', reportIdr(data.closing), highlight: true),
+              ],
               if (filter == null)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),

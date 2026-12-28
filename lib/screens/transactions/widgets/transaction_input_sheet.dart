@@ -229,14 +229,10 @@ class _TransactionInputSheetState extends State<TransactionInputSheet> {
           if (type == TransactionType.expense) ...[
             const SizedBox(height: 12),
             ReportSectionCard(
-              title: 'Foto nota (opsional)',
-              icon: Icons.receipt_long_outlined,
-              subtitle: 'Disimpan maksimal 90 hari.',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (_photo != null)
-                    Image.memory(_photo!, height: 140, semanticLabel: 'Pratinjau nota'),
+                  if (_photo != null) ReceiptPreview(MemoryImage(_photo!)),
                   if (_picking)
                     const LinearProgressIndicator()
                   else
